@@ -1,5 +1,10 @@
 # Değişiklik günlüğü
 
+## 2026-11-15 — Build metadata
+
+- Cargo build script HEAD/index değişince yeniden çalışır; sürüm binary'sindeki
+  commit bilgisi commit sonrasında `dirty` olarak kalmaz.
+
 ## 2026-11-15 — Yayın ve kurulum belgeleri
 
 - README baştan düzenlendi: özellikler, Cargo/Arch kurulumu, ilk açılış,

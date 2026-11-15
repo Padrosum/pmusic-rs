@@ -24,4 +24,6 @@ fn main() {
     println!("cargo:rustc-env=PMUSIC_COMMIT={commit}");
     println!("cargo:rerun-if-env-changed=PMUSIC_VERSION");
     println!("cargo:rerun-if-env-changed=PMUSIC_COMMIT");
+    println!("cargo:rerun-if-changed=../../.git/HEAD");
+    println!("cargo:rerun-if-changed=../../.git/index");
 }
