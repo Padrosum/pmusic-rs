@@ -1,0 +1,27 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  linux-amd64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install ALSA build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - name: Build
+        run: |
+          PMUSIC_VERSION="${GITHUB_REF_NAME#v}" \
+          PMUSIC_COMMIT="${GITHUB_SHA}" \
+          cargo build --release --locked -p pmusic-cli
+      - name: Package
+        run: tar -czf pmusic-linux-x86_64.tar.gz -C target/release pmusic
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: pmusic-linux-x86_64.tar.gz

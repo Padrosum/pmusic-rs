@@ -10,6 +10,8 @@ path = "src/main.rs"
 
 [dependencies]
 pmusic-audio = { path = "../pmusic-audio" }
+pmusic-catalog = { path = "../pmusic-catalog" }
 pmusic-core = { path = "../pmusic-core" }
+pmusic-tui = { path = "../pmusic-tui" }
 anyhow.workspace = true
 serde_json.workspace = true

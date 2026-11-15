@@ -30,7 +30,7 @@ impl Track {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Folder {
     pub name: String,
     pub path: PathBuf,

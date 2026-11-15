@@ -1,0 +1,43 @@
+# Maintainer: Padros <padrosum@proton.me>
+pkgname=pmusic-rs-git
+pkgver=r1.gd4b19fd
+pkgrel=1
+pkgdesc='A keyboard-driven local music player for the terminal'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Padrosum/pmusic-rs'
+license=('GPL-3.0-or-later')
+depends=('alsa-lib' 'gcc-libs' 'glibc')
+makedepends=('cargo' 'pkgconf')
+optdepends=('yt-dlp: YouTube search and downloads'
+            'genlang: GenLang playlists and tags'
+            'chafa: cover art in the terminal'
+            'dbus: screen-saver inhibition')
+source=("$pkgname::git+https://github.com/Padrosum/pmusic-rs.git#branch=main")
+sha256sums=('SKIP')
+
+provides=('pmusic')
+conflicts=('pmusic' 'pmusic-bin')
+
+pkgver() {
+  cd "$pkgname"
+  printf 'r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cd "$pkgname"
+  PMUSIC_VERSION="$pkgver" PMUSIC_COMMIT="$(git rev-parse HEAD)" cargo build --release --locked -p pmusic-cli
+}
+
+check() {
+  cd "$pkgname"
+  cargo test --workspace --locked
+}
+
+package() {
+  cd "$pkgname"
+  install -Dm755 target/release/pmusic "$pkgdir/usr/bin/pmusic"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 news.md "$pkgdir/usr/share/doc/$pkgname/news.md"
+  install -Dm644 PARITY.md "$pkgdir/usr/share/doc/$pkgname/PARITY.md"
+}

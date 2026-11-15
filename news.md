@@ -1,5 +1,43 @@
 # Değişiklik günlüğü
 
+## 2026-11-15 — Yayın ve kurulum belgeleri
+
+- README baştan düzenlendi: özellikler, Cargo/Arch kurulumu, ilk açılış,
+  kısayollar, komutlar, isteğe bağlı araçlar ve Go veri uyumluluğu.
+- `PARITY-SCORE.md` ve `PARITY.md` parite iddiasını ve sınırlarını ayırıyor.
+
+## 2026-11-15 — Parite derinliği: async arama ve stats overlay
+
+- YouTube arama, URL çözümleme ve indirme TUI ana döngüsünden ayrılan worker'a
+  taşındı. Escape iptali alt süreç grubunu kapatıyor; eski isteğin geç gelen
+  sonucu yeni arama durumunu ezemiyor. `yt-dlp` araması için 60 sn timeout.
+- `:stats [today|week|all|artist <name>]` artık toplamlar ve top-track listesi
+  olan kaydırılabilir overlay açıyor.
+- `PARITY-SCORE.md` eklendi: `PROGRESS.md`'deki tamamlanma sayısından ayrı,
+  Go davranış derinliği için ağırlıklı tahmin güncellendi (**87,7/100**).
+- Test sayısı 128'e çıktı; arka plan iptal yolu fake `yt-dlp` ile test edildi.
+
+## 2026-11-15 — 100-delklik Rust portu
+
+- `pmusic-listen`: `version: 1` dinleme verisi; başlat/atla/tamamla, süre,
+  bugün/hafta/tüm zamanlar/sanatçı sorgusu, atomik `0600` kalıcılık.
+- `pmusic-catalog`: GenLang JSON, CLI dönüştürme (zaman aşımı ve çıktı sınırı),
+  yerel yol eşleme, playlist/tür/album genişletmesi, üretilen `library.gl`,
+  SHA-256 doğrulamalı store indirme ve kullanıcı kataloğu seed koruması.
+- `pmusic-search`: URL doğrulama, `yt-dlp` arama/çözümleme/indirme; `-f` klasörü
+  müzik dizini dışına çıkamaz (sembolik bağ kaçışı dahil test edildi).
+- `pmusic-lua`: vendored Lua 5.1 `pmusic.*` API'si, tema/keymap/callback/notify,
+  `require` yolları ve hot reload.
+- `pmusic-cover`: gömülü ve klasör kapağı, iTunes cache, chafa sembol render.
+- `pmusic-tui`: iki panel, klavye/fare, uyarlanabilir tik, kuyruk, yerel/online
+  arama, katalog gezinme, tüm 22 komut, kapak/mağaza/blackjack overlay, Lua ve
+  dinleme istatistikleri bağlantısı; `notify` ile kütüphane izleme ve
+  `systemd-inhibit` idle engeli.
+- CLI: ilk açılış dizin ayarı, `catalog`, `sync`, sürüm/commit damgası.
+- CI, tag release workflow'u ve Arch PKGBUILD eklendi.
+- Doğrulama: workspace testleri ve clippy temiz; iki cihaz testi; gerçek MP3,
+  FLAC ve WAV playback/probe; release build.
+
 ## 2026-11-14 — Rust portunun ilk aşaması
 
 - Yeni depo: `pmusic-rs`, GPL-3.0-or-later; Rust 2024 edition workspace.

@@ -1,0 +1,2151 @@
+//! Uygulama durumu ve davranışı (Go `internal/ui/model.go` karşılığı).
+//!
+//! Çizimden ve terminalden bağımsız; böylece gezinme, kuyruk, arama ve
+//! oynatma akışı birim testleriyle doğrulanabilir. Ses cihazı bulunmayan
+//! ortamlarda `App::new_offline` ile aynı mantık çalışır.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+
+use chrono::Local;
+use notify::{Event as FsEvent, RecursiveMode, Watcher};
+use pmusic_audio::{Player, State};
+use pmusic_catalog::{Options as CatalogOptions, Overlay as CatalogOverlay};
+use pmusic_core::config;
+use pmusic_core::library::{self, Folder, Track};
+use pmusic_listen::{
+    Store as ListenStore, Summary as ListenSummary, Track as ListenTrack,
+    default_path as listening_default_path,
+};
+use pmusic_lua::Engine as LuaEngine;
+use pmusic_search::{Downloader, InputKind, ResultItem as OnlineResult, YouTube, classify_input};
+use serde::{Deserialize, Serialize};
+
+use crate::command::{self, History, Outcome};
+use crate::theme::{Styles, Theme};
+
+const NOTIFY_TTL: Duration = Duration::from_secs(5);
+const IDLE_TICK: Duration = Duration::from_secs(1);
+const PLAYING_TICK: Duration = Duration::from_millis(250);
+
+fn longest_common_prefix(values: &[String]) -> String {
+    let Some(first) = values.first() else {
+        return String::new();
+    };
+    let mut end = first.len();
+    for value in values.iter().skip(1) {
+        end = first
+            .char_indices()
+            .map(|(index, ch)| (index, ch.len_utf8()))
+            .take_while(|(index, len)| {
+                index + len <= end
+                    && value.get(*index..index + len) == first.get(*index..index + len)
+            })
+            .map(|(index, len)| index + len)
+            .last()
+            .unwrap_or(0);
+    }
+    first[..end].to_string()
+}
+
+/// Maskot kareleri (Go `model.go` ile aynı).
+pub const MASCOT_PLAYING: [[&str; 3]; 4] = [
+    [r"/\_/\", "(^.^)", ">♪ < "],
+    [r"/\_/\", "(^o^)", ">♫ < "],
+    [r"/\_/\", "(>.~)", ">♪ < "],
+    [r"/\_/\", "(^-^)", ">♫ < "],
+];
+pub const MASCOT_PAUSED: [&str; 3] = [r"/\_/\", "(-_-)", "~♩~ "];
+pub const MASCOT_STOPPED: [&str; 3] = [r"/\_/\", "(z.z)", " zzz"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Folders,
+    Tracks,
+}
+
+/// `:help` görünümünün durumu: komut filtresi ve kaydırma.
+#[derive(Clone, Debug, Default)]
+pub struct CommandHelp {
+    pub filter: Option<String>,
+    pub scroll: usize,
+}
+
+#[derive(Clone, Debug)]
+struct Notification {
+    text: String,
+    until: Instant,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+struct EnabledStoreItems {
+    #[serde(default)]
+    plugins: Vec<String>,
+    #[serde(default)]
+    themes: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StatsView {
+    pub title: String,
+    pub lines: Vec<String>,
+}
+
+enum OnlineJobResult {
+    Search {
+        generation: u64,
+        result: Result<Vec<OnlineResult>, String>,
+    },
+    Download {
+        generation: u64,
+        title: String,
+        result: Result<(), String>,
+    },
+}
+
+/// Kütüphane üzerinde metin araması; ad, klasör ve yol üzerinde küçük harf
+/// duyarsız alt dize eşleşmesi (Go `currentTracks` arama dalının karşılığı).
+pub fn filter_tracks(folders: &[Folder], query: &str) -> Vec<Track> {
+    let needle = query.to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for folder in folders {
+        for track in &folder.tracks {
+            let haystack = format!(
+                "{} {} {}",
+                track.name,
+                folder.name,
+                track.path.to_string_lossy()
+            )
+            .to_lowercase();
+            if haystack.contains(&needle) {
+                out.push(track.clone());
+            }
+        }
+    }
+    out
+}
+
+pub struct App {
+    pub root_dir: PathBuf,
+    pub root: Folder,
+    /// Parça içeren klasörlerin düz listesi (Go `folders`).
+    pub folders: Vec<Folder>,
+    pub focused: Panel,
+    pub folder_idx: usize,
+    pub left_cursor: usize,
+    pub track_idx: usize,
+
+    player: Option<Player>,
+    pub lua_engine: Option<LuaEngine>,
+    pub listening: Option<ListenStore>,
+    pub catalog: Option<CatalogOverlay>,
+    pub catalog_view: Option<(String, Vec<Track>)>,
+    previous_state: State,
+    last_listen_tick: Option<Instant>,
+    pub now_playing: Option<Track>,
+    pub now_meta: pmusic_core::Meta,
+    pub now_folder: usize,
+    pub now_track: usize,
+    pub loop_enabled: bool,
+    pub volume: f32,
+
+    pub queue: Vec<Track>,
+    pub show_queue: bool,
+    pub queue_cursor: usize,
+
+    pub show_help: bool,
+    /// `:` komut satırı ve yardım görünümü.
+    pub command_active: bool,
+    pub command_input: String,
+    pub command_history: History,
+    pub command_help: Option<CommandHelp>,
+    muted_volume: Option<f32>,
+    /// Liste kaydırma durumları; çizim ve fare isabet testi paylaşır.
+    pub folder_state: ratatui::widgets::ListState,
+    pub track_state: ratatui::widgets::ListState,
+    pub queue_state: ratatui::widgets::ListState,
+    pub search_active: bool,
+    pub search_input: String,
+    search_query: String,
+    search_results: Vec<Track>,
+    pub online_search_active: bool,
+    pub online_query: String,
+    pub online_results: Vec<OnlineResult>,
+    pub online_cursor: usize,
+    pub online_selected: Option<OnlineResult>,
+    pub download_after_search: bool,
+    pub online_folder: Option<PathBuf>,
+    pub online_state: String,
+    pub online_busy: bool,
+    online_generation: u64,
+    online_cancel: Option<Arc<AtomicBool>>,
+    online_tx: mpsc::Sender<OnlineJobResult>,
+    online_rx: Receiver<OnlineJobResult>,
+    online_binary: PathBuf,
+    pub show_cover: bool,
+    pub cover_lines: Vec<String>,
+    pub cover_source: Option<String>,
+    pub show_blackjack: bool,
+    pub blackjack: Option<crate::blackjack::Game>,
+    pub show_store: bool,
+    pub store_category: usize,
+    pub store_cursor: usize,
+    store_enabled: EnabledStoreItems,
+    pub stats_view: Option<StatsView>,
+    pub stats_scroll: usize,
+
+    pub mascot_frame: usize,
+    pub should_quit: bool,
+    pub theme: Theme,
+    pub styles: Styles,
+
+    notification: Option<Notification>,
+    watcher: Option<notify::RecommendedWatcher>,
+    watch_rx: Option<Receiver<Result<FsEvent, notify::Error>>>,
+    inhibitor: crate::inhibit::Inhibitor,
+    /// Kuyruk kalıcılığı hedefi; `None` ise diske dokunulmaz (testler).
+    queue_path: Option<PathBuf>,
+}
+
+impl App {
+    /// Gerçek uygulama: kütüphaneyi tarar, ses cihazını açar, kuyruğu yükler.
+    pub fn new(root_dir: impl AsRef<Path>) -> anyhow::Result<Self> {
+        let mut app = Self::new_offline(root_dir)?;
+        app.start_watcher();
+        app.queue_path = config::queue_path();
+        app.load_saved_queue();
+        app.reload_catalog();
+        let mut lua = LuaEngine::new();
+        lua.set_music_dir(app.root_dir.to_string_lossy().to_string());
+        if let Err(err) = lua.load() {
+            app.notify(format!("lua: {err}"));
+        }
+        app.theme = lua.theme().into();
+        app.styles = Styles::from_theme(&app.theme);
+        app.lua_engine = Some(lua);
+        match listening_default_path() {
+            Ok(path) => match ListenStore::load(&path) {
+                Ok(store) => app.listening = Some(store),
+                Err(err) => app.notify(format!("listening stats: {err}")),
+            },
+            Err(err) => app.notify(format!("listening stats: {err}")),
+        }
+        match History::load(History::default_path()) {
+            Ok(history) => app.command_history = history,
+            Err(err) => app.notify(format!("history: {err}")),
+        }
+        match Player::new() {
+            Ok(player) => {
+                app.player = Some(player);
+                app.player_set_volume(app.volume);
+            }
+            Err(err) => app.notify(format!("audio: {err}")),
+        }
+        Ok(app)
+    }
+
+    /// Ses cihazı olmadan kurulum (testler ve başsız ortamlar).
+    pub fn new_offline(root_dir: impl AsRef<Path>) -> anyhow::Result<Self> {
+        let root_dir = root_dir.as_ref().to_path_buf();
+        let root = library::scan(&root_dir)?;
+        let folders = library::flat_folders(&root)
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        let theme = Theme::default();
+        let (online_tx, online_rx) = mpsc::channel();
+
+        let app = Self {
+            root_dir,
+            root,
+            folders,
+            focused: Panel::Folders,
+            folder_idx: 0,
+            left_cursor: 0,
+            track_idx: 0,
+            player: None,
+            lua_engine: None,
+            listening: None,
+            catalog: None,
+            catalog_view: None,
+            previous_state: State::Stopped,
+            last_listen_tick: None,
+            now_playing: None,
+            now_meta: pmusic_core::Meta::default(),
+            now_folder: 0,
+            now_track: 0,
+            loop_enabled: false,
+            volume: 1.0,
+            queue: Vec::new(),
+            show_queue: false,
+            queue_cursor: 0,
+            show_help: false,
+            command_active: false,
+            command_input: String::new(),
+            command_history: History::default(),
+            command_help: None,
+            muted_volume: None,
+            folder_state: ratatui::widgets::ListState::default(),
+            track_state: ratatui::widgets::ListState::default(),
+            queue_state: ratatui::widgets::ListState::default(),
+            search_active: false,
+            search_input: String::new(),
+            search_query: String::new(),
+            search_results: Vec::new(),
+            online_search_active: false,
+            online_query: String::new(),
+            online_results: Vec::new(),
+            online_cursor: 0,
+            online_selected: None,
+            download_after_search: false,
+            online_folder: None,
+            online_state: String::new(),
+            online_busy: false,
+            online_generation: 0,
+            online_cancel: None,
+            online_tx,
+            online_rx,
+            online_binary: PathBuf::from("yt-dlp"),
+            show_cover: false,
+            cover_lines: Vec::new(),
+            cover_source: None,
+            show_blackjack: false,
+            blackjack: None,
+            show_store: false,
+            store_category: 0,
+            store_cursor: 0,
+            store_enabled: EnabledStoreItems::default(),
+            stats_view: None,
+            stats_scroll: 0,
+            mascot_frame: 0,
+            should_quit: false,
+            styles: Styles::from_theme(&theme),
+            theme,
+            notification: None,
+            watcher: None,
+            watch_rx: None,
+            inhibitor: crate::inhibit::Inhibitor::new(),
+            queue_path: None,
+        };
+        Ok(app)
+    }
+
+    /// Kuyruk kalıcılığını açar (gerçek kullanım) veya kapatır (test).
+    pub fn set_queue_path(&mut self, path: Option<PathBuf>) {
+        self.queue_path = path;
+    }
+
+    /// Kalıcı kuyruğu diskten yükler; yol yoksa hiçbir şey yapmaz.
+    pub fn load_saved_queue(&mut self) {
+        let Some(path) = self.queue_path.clone() else {
+            return;
+        };
+        match pmusic_core::persistence::load_json(&path) {
+            Ok(Some(queue)) => self.queue = queue,
+            Ok(None) => {}
+            Err(err) => self.notify(format!("queue: {err}")),
+        }
+    }
+
+    pub fn state(&self) -> State {
+        self.player
+            .as_ref()
+            .map(Player::state)
+            .unwrap_or(State::Stopped)
+    }
+
+    pub fn track_count(&self) -> usize {
+        self.folders.iter().map(|folder| folder.tracks.len()).sum()
+    }
+
+    /// Geçerli parça listesi: arama açıkken sonuçlar, değilse seçili klasör.
+    pub fn current_tracks(&self) -> &[Track] {
+        if !self.search_input.is_empty() {
+            return &self.search_results;
+        }
+        if let Some((_, tracks)) = self.catalog_view.as_ref() {
+            return tracks;
+        }
+        self.folders
+            .get(self.folder_idx)
+            .map(|folder| folder.tracks.as_slice())
+            .unwrap_or(&[])
+    }
+
+    pub fn selected_track(&self) -> Option<Track> {
+        self.current_tracks().get(self.track_idx).cloned()
+    }
+
+    pub fn move_up(&mut self) {
+        match self.focused {
+            Panel::Folders => {
+                self.left_cursor = self.left_cursor.saturating_sub(1);
+                self.select_left_cursor();
+            }
+            Panel::Tracks => self.track_idx = self.track_idx.saturating_sub(1),
+        }
+        self.clamp_selection();
+    }
+
+    pub fn move_down(&mut self) {
+        match self.focused {
+            Panel::Folders => {
+                if self.left_cursor + 1 < self.left_len() {
+                    self.left_cursor += 1;
+                    self.select_left_cursor();
+                }
+            }
+            Panel::Tracks => {
+                if self.track_idx + 1 < self.current_tracks().len() {
+                    self.track_idx += 1;
+                }
+            }
+        }
+        self.clamp_selection();
+    }
+
+    fn clamp_selection(&mut self) {
+        self.left_cursor = self.left_cursor.min(self.left_len().saturating_sub(1));
+        if self.folder_idx >= self.folders.len() {
+            self.folder_idx = self.folders.len().saturating_sub(1);
+        }
+        let len = self.current_tracks().len();
+        if self.track_idx >= len {
+            self.track_idx = len.saturating_sub(1);
+        }
+    }
+
+    pub(crate) fn left_len(&self) -> usize {
+        self.folders.len() + self.playlist_names().len()
+    }
+
+    pub(crate) fn select_left_cursor(&mut self) {
+        if self.left_cursor < self.folders.len() {
+            self.folder_idx = self.left_cursor;
+            self.clear_catalog_view();
+        } else if let Some(name) = self
+            .playlist_names()
+            .get(self.left_cursor - self.folders.len())
+            .cloned()
+            && let Some(playlist) = self
+                .catalog
+                .as_ref()
+                .and_then(|catalog| catalog.playlist(&name))
+                .cloned()
+        {
+            self.catalog_view = Some((playlist.name, playlist.tracks));
+        }
+        self.track_idx = 0;
+    }
+
+    pub fn focus_folders(&mut self) {
+        self.focused = Panel::Folders;
+    }
+
+    pub fn focus_tracks(&mut self) {
+        self.focused = Panel::Tracks;
+    }
+
+    pub fn toggle_focus(&mut self) {
+        self.focused = match self.focused {
+            Panel::Folders => Panel::Tracks,
+            Panel::Tracks => Panel::Folders,
+        };
+    }
+
+    /// Enter: parça panelindeyse çalar, klasör panelindeyse odağı kaydırır.
+    pub fn activate(&mut self) {
+        if self.focused == Panel::Folders {
+            self.focus_tracks();
+        } else {
+            self.play_selected();
+        }
+    }
+
+    pub fn locate_track(&self, path: &Path) -> Option<(usize, usize)> {
+        self.folders.iter().enumerate().find_map(|(fi, folder)| {
+            folder
+                .tracks
+                .iter()
+                .position(|track| track.path == path)
+                .map(|ti| (fi, ti))
+        })
+    }
+
+    pub fn play_selected(&mut self) {
+        let Some(track) = self.selected_track() else {
+            return;
+        };
+        let (fi, ti) = self
+            .locate_track(&track.path)
+            .unwrap_or((self.folder_idx, self.track_idx));
+        self.start_playback(track, fi, ti);
+    }
+
+    pub fn play_next(&mut self) {
+        let (mut fi, mut ti) = match self.now_playing {
+            Some(_) => (self.now_folder, self.now_track + 1),
+            None => (self.folder_idx, self.track_idx),
+        };
+        if let Some(folder) = self.folders.get(fi)
+            && ti >= folder.tracks.len()
+        {
+            fi += 1;
+            ti = 0;
+        }
+        self.play_at(fi, ti);
+    }
+
+    pub fn play_prev(&mut self) {
+        let (mut fi, mut ti): (isize, isize) = match self.now_playing {
+            Some(_) => (self.now_folder as isize, self.now_track as isize - 1),
+            None => (self.folder_idx as isize, self.track_idx as isize),
+        };
+        if ti < 0 {
+            fi -= 1;
+            if fi < 0 {
+                fi = 0;
+                ti = 0;
+            } else {
+                ti = self
+                    .folders
+                    .get(fi as usize)
+                    .map(|folder| folder.tracks.len())
+                    .unwrap_or(0) as isize
+                    - 1;
+            }
+        }
+        if fi < 0 || ti < 0 {
+            return;
+        }
+        self.play_at(fi as usize, ti as usize);
+    }
+
+    fn play_at(&mut self, fi: usize, ti: usize) {
+        let Some(track) = self
+            .folders
+            .get(fi)
+            .and_then(|folder| folder.tracks.get(ti))
+            .cloned()
+        else {
+            return;
+        };
+        self.start_playback(track, fi, ti);
+    }
+
+    pub fn replay_current(&mut self) {
+        let Some(track) = self.now_playing.clone() else {
+            return;
+        };
+        let (fi, ti) = self
+            .locate_track(&track.path)
+            .unwrap_or((self.now_folder, self.now_track));
+        self.start_playback(track, fi, ti);
+    }
+
+    fn start_playback(&mut self, track: Track, fi: usize, ti: usize) {
+        let started = match self.player.as_mut() {
+            Some(player) => match player.play(&track.path) {
+                Ok(()) => true,
+                Err(err) => {
+                    self.notify(format!("Could not play {}: {err}", track.name));
+                    false
+                }
+            },
+            // Cihazsız ortamda da seçim ve kuyruk mantığı çalışsın.
+            None => true,
+        };
+        if !started {
+            return;
+        }
+        self.now_folder = fi;
+        self.now_track = ti;
+        self.now_playing = Some(track.clone());
+        let metadata = pmusic_core::meta::read(&track.path);
+        self.now_meta = metadata.clone();
+        let folder = self
+            .folders
+            .get(fi)
+            .map(|item| item.name.clone())
+            .unwrap_or_default();
+        if let Some(lua) = self.lua_engine.as_mut() {
+            lua.call_on_song_change(&track.name, &track.path.to_string_lossy(), &folder);
+        }
+        if let Some(stats) = self.listening.as_mut() {
+            stats.restart(
+                ListenTrack {
+                    path: track.path.to_string_lossy().to_string(),
+                    name: track.name,
+                    artist: metadata.artist,
+                    album: metadata.album,
+                },
+                Local::now(),
+            );
+        }
+        self.last_listen_tick = Some(Instant::now());
+    }
+
+    pub fn toggle_pause(&mut self) {
+        if let Some(player) = self.player.as_mut() {
+            player.toggle_pause();
+        }
+    }
+
+    pub fn toggle_loop(&mut self) {
+        self.loop_enabled = !self.loop_enabled;
+    }
+
+    fn player_set_volume(&mut self, value: f32) {
+        self.volume = value.clamp(0.0, 1.0);
+        if let Some(player) = self.player.as_mut() {
+            player.set_volume(self.volume);
+        }
+    }
+
+    pub fn volume_up(&mut self) {
+        self.player_set_volume(self.volume + 0.1);
+    }
+
+    pub fn volume_down(&mut self) {
+        self.player_set_volume(self.volume - 0.1);
+    }
+
+    pub fn seek(&mut self, seconds: u64, backward: bool) {
+        if let Some(player) = self.player.as_mut() {
+            player.seek(Duration::from_secs(seconds), backward);
+        }
+    }
+
+    pub fn seek_to(&mut self, position: Duration) -> bool {
+        self.player
+            .as_mut()
+            .map(|player| player.seek_to(position))
+            .unwrap_or(false)
+    }
+
+    pub fn progress(&self) -> (f32, Duration, Duration) {
+        self.player
+            .as_ref()
+            .map(Player::progress)
+            .unwrap_or((0.0, Duration::ZERO, Duration::ZERO))
+    }
+
+    /// Her tikte çağrılır: animasyon, bildirim süresi, parça bitişi.
+    pub fn tick(&mut self) {
+        if self.state() == State::Playing {
+            self.mascot_frame = (self.mascot_frame + 1) % MASCOT_PLAYING.len();
+        }
+        if let Some(lua) = self.lua_engine.as_mut()
+            && let Some(message) = lua.pop_notification()
+        {
+            self.notify(message);
+        }
+        let mut online_results = Vec::new();
+        while let Ok(result) = self.online_rx.try_recv() {
+            online_results.push(result);
+        }
+        for result in online_results {
+            match result {
+                OnlineJobResult::Search { generation, result }
+                    if generation == self.online_generation =>
+                {
+                    self.online_busy = false;
+                    self.online_cancel = None;
+                    match result {
+                        Ok(results) => {
+                            self.online_results = results;
+                            self.online_cursor = 0;
+                            self.online_selected = None;
+                            self.online_state = format!("{} results", self.online_results.len());
+                        }
+                        Err(err) => self.online_state = err,
+                    }
+                }
+                OnlineJobResult::Download {
+                    generation,
+                    title,
+                    result,
+                } if generation == self.online_generation => {
+                    self.online_busy = false;
+                    self.online_cancel = None;
+                    match result {
+                        Ok(()) => {
+                            self.online_state = format!("downloaded: {title}");
+                            self.rescan();
+                        }
+                        Err(err) => self.online_state = err,
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut changed = false;
+        let mut watch_errors = Vec::new();
+        if let Some(receiver) = self.watch_rx.as_ref() {
+            loop {
+                match receiver.try_recv() {
+                    Ok(Ok(_)) => changed = true,
+                    Ok(Err(err)) => watch_errors.push(err.to_string()),
+                    Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+                }
+            }
+        }
+        for error in watch_errors {
+            self.notify(format!("library watcher: {error}"));
+        }
+        if changed {
+            self.rescan();
+        }
+        let state = self.state();
+        if state != self.previous_state {
+            let state_name = match state {
+                State::Playing => "playing",
+                State::Paused => "paused",
+                State::Stopped => "stopped",
+            };
+            if let Some(lua) = self.lua_engine.as_mut() {
+                lua.call_on_state_change(state_name);
+            }
+            match state {
+                State::Playing => {
+                    if let Err(err) = self.inhibitor.inhibit() {
+                        self.notify(format!("screen inhibit: {err}"));
+                    }
+                }
+                State::Paused | State::Stopped => self.inhibitor.uninhibit(),
+            }
+        }
+        let now = Local::now();
+        if state == State::Playing
+            && self.previous_state == State::Playing
+            && let Some(last) = self.last_listen_tick
+            && let Some(stats) = self.listening.as_mut()
+        {
+            stats.listen(
+                chrono::Duration::from_std(last.elapsed()).unwrap_or_default(),
+                now,
+            );
+        }
+        if let Some(stats) = self.listening.as_mut()
+            && stats.should_save(now)
+            && let Err(err) = stats.save()
+        {
+            self.notify(format!("listening stats: {err}"));
+        }
+        self.previous_state = state;
+        self.last_listen_tick = Some(Instant::now());
+        if let Some(notification) = &self.notification
+            && Instant::now() > notification.until
+        {
+            self.notification = None;
+        }
+
+        let finished = self
+            .player
+            .as_mut()
+            .map(Player::poll_finished)
+            .unwrap_or(false);
+        if finished {
+            self.on_track_finished();
+        }
+    }
+
+    /// Parça kendiliğinden bitti: tekrar, kuyruk ya da sıradaki parça.
+    pub fn on_track_finished(&mut self) {
+        if self.now_playing.is_none() {
+            return;
+        }
+        if let (Some(stats), Some(track)) = (self.listening.as_mut(), self.now_playing.as_ref()) {
+            stats.finish_path(&track.path.to_string_lossy(), true, Local::now());
+        }
+        if self.loop_enabled {
+            self.replay_current();
+            return;
+        }
+        if self.play_from_queue() {
+            return;
+        }
+        let before = self.now_playing.clone();
+        self.play_next();
+        if self.now_playing == before {
+            // Listenin sonu: durum çubuğunu temizle.
+            self.now_playing = None;
+            self.now_meta = pmusic_core::Meta::default();
+        }
+    }
+
+    pub fn tick_interval(&self) -> Duration {
+        if self.state() == State::Playing || self.online_busy {
+            PLAYING_TICK
+        } else {
+            IDLE_TICK
+        }
+    }
+
+    pub fn notification(&self) -> Option<&str> {
+        self.notification
+            .as_ref()
+            .filter(|notification| Instant::now() <= notification.until)
+            .map(|notification| notification.text.as_str())
+    }
+
+    pub fn notify(&mut self, text: impl Into<String>) {
+        self.notification = Some(Notification {
+            text: text.into(),
+            until: Instant::now() + NOTIFY_TTL,
+        });
+    }
+
+    // ---- Arama ----
+
+    pub fn open_search(&mut self) {
+        self.search_active = true;
+        self.search_input.clear();
+        self.search_results.clear();
+        self.search_query.clear();
+        self.track_idx = 0;
+    }
+
+    pub fn close_search(&mut self) {
+        self.search_active = false;
+        self.search_input.clear();
+        self.search_results.clear();
+        self.search_query.clear();
+        self.clamp_selection();
+    }
+
+    pub fn search_push(&mut self, ch: char) {
+        self.search_input.push(ch);
+        self.refresh_search();
+    }
+
+    pub fn search_pop(&mut self) {
+        self.search_input.pop();
+        self.refresh_search();
+    }
+
+    pub fn set_search_input(&mut self, value: impl Into<String>) {
+        self.search_input = value.into();
+        self.refresh_search();
+    }
+
+    pub fn open_online_search(&mut self, query: impl Into<String>, download: bool) {
+        self.open_online_search_in_folder(query, download, None);
+    }
+
+    pub fn set_online_binary(&mut self, binary: impl Into<PathBuf>) {
+        self.online_binary = binary.into();
+    }
+
+    pub fn open_online_search_in_folder(
+        &mut self,
+        query: impl Into<String>,
+        download: bool,
+        folder: Option<PathBuf>,
+    ) {
+        self.cancel_online_job();
+        self.online_search_active = true;
+        self.online_query = query.into();
+        self.online_results.clear();
+        self.online_cursor = 0;
+        self.online_selected = None;
+        self.download_after_search = download;
+        self.online_folder = folder;
+        self.online_state.clear();
+    }
+
+    pub fn close_online_search(&mut self) {
+        self.cancel_online_job();
+        self.online_search_active = false;
+        self.online_query.clear();
+        self.online_results.clear();
+        self.online_selected = None;
+        self.online_folder = None;
+        self.online_state.clear();
+    }
+
+    pub fn online_push(&mut self, ch: char) {
+        self.online_query.push(ch);
+    }
+    pub fn online_pop(&mut self) {
+        self.online_query.pop();
+    }
+    pub fn online_move(&mut self, delta: i32) {
+        if self.online_results.is_empty() {
+            self.online_cursor = 0;
+            return;
+        }
+        self.online_cursor = (self.online_cursor as i32 + delta)
+            .clamp(0, self.online_results.len() as i32 - 1) as usize;
+    }
+
+    /// İsteğe bağlı yt-dlp araması; kullanıcı açıkça tetikler.
+    pub fn submit_online_search(&mut self) {
+        if self.online_busy {
+            return;
+        }
+        let classified = match classify_input(&self.online_query) {
+            Ok(value) => value,
+            Err(err) => {
+                self.online_state = err.to_string();
+                return;
+            }
+        };
+        self.online_generation = self.online_generation.wrapping_add(1);
+        let generation = self.online_generation;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.online_cancel = Some(Arc::clone(&cancel));
+        self.online_busy = true;
+        self.online_results.clear();
+        self.online_selected = None;
+        self.online_state = "searching… (esc cancels)".into();
+        let sender = self.online_tx.clone();
+        let query = classified.1;
+        let kind = classified.0;
+        let binary = self.online_binary.clone();
+        std::thread::spawn(move || {
+            let provider = YouTube { binary };
+            let result = match kind {
+                InputKind::Query => provider.search_with_cancel(&query, 10, cancel),
+                InputKind::Url => provider
+                    .resolve_with_cancel(&query, cancel)
+                    .map(|item| vec![item]),
+            }
+            .map_err(|err| err.to_string());
+            let _ = sender.send(OnlineJobResult::Search { generation, result });
+        });
+    }
+
+    pub fn select_online_result(&mut self) {
+        let Some(result) = self.online_results.get(self.online_cursor).cloned() else {
+            return;
+        };
+        self.online_selected = Some(result);
+        self.online_state = "selected · d:download · esc:back".into();
+    }
+
+    pub fn download_online_result(&mut self) {
+        if self.online_busy {
+            return;
+        }
+        let Some(result) = self.online_selected.as_ref() else {
+            self.online_state = "select a result first (enter)".into();
+            return;
+        };
+        let downloader = Downloader {
+            binary: self.online_binary.clone(),
+        };
+        let root = self.root_dir.clone();
+        let folder = self.online_folder.clone();
+        let url = result.url.clone();
+        let title = result.title.clone();
+        self.online_generation = self.online_generation.wrapping_add(1);
+        let generation = self.online_generation;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.online_cancel = Some(Arc::clone(&cancel));
+        self.online_busy = true;
+        self.online_state = format!("downloading: {title} (esc cancels)");
+        let sender = self.online_tx.clone();
+        std::thread::spawn(move || {
+            let result = downloader
+                .download_with_cancel(&root, folder.as_deref(), &url, cancel)
+                .map_err(|err| err.to_string());
+            let _ = sender.send(OnlineJobResult::Download {
+                generation,
+                title,
+                result,
+            });
+        });
+    }
+
+    pub fn cancel_online_job(&mut self) {
+        if let Some(cancel) = self.online_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+            self.online_state = "cancelling…".into();
+        }
+        self.online_generation = self.online_generation.wrapping_add(1);
+        self.online_busy = false;
+    }
+
+    pub fn open_cover(&mut self) {
+        let Some(track) = self.now_playing.clone() else {
+            self.notify("no track is playing");
+            return;
+        };
+        let metadata = pmusic_core::meta::read(&track.path);
+        match pmusic_cover::resolve(&track.path, &metadata.artist, &metadata.album, None) {
+            Ok(art) => match pmusic_cover::render(&art, 48, 18) {
+                Ok(lines) => {
+                    self.cover_lines = lines;
+                    self.cover_source = Some(art.source.to_string());
+                    self.show_cover = true;
+                }
+                Err(err) => self.notify(err.to_string()),
+            },
+            Err(err) => self.notify(err.to_string()),
+        }
+    }
+
+    pub fn open_blackjack(&mut self) {
+        if self.blackjack.is_none() {
+            self.blackjack = Some(crate::blackjack::Game::new());
+        }
+        self.show_blackjack = true;
+    }
+
+    pub fn open_store(&mut self) {
+        self.show_store = true;
+        self.store_category = 0;
+        self.store_cursor = 0;
+        if let Some(path) = config::app_dir().map(|dir| dir.join("enabled.json")) {
+            match pmusic_core::persistence::load_json(&path) {
+                Ok(Some(enabled)) => self.store_enabled = enabled,
+                Ok(None) => self.store_enabled = EnabledStoreItems::default(),
+                Err(err) => self.notify(format!("store state: {err}")),
+            }
+        }
+    }
+
+    pub fn close_store(&mut self) {
+        self.show_store = false;
+    }
+
+    pub fn store_items(&self) -> Vec<(&'static str, &'static str)> {
+        match self.store_category {
+            0 => vec![
+                ("logger", "Track play logger"),
+                ("stats", "Session play-count stats"),
+                ("keymaps", "Keymap presets"),
+                ("listen-time", "Session listening time"),
+                ("notify-send", "Desktop notifications"),
+                ("statusline", "External status line"),
+                ("theme-scheduler", "Time-based themes"),
+            ],
+            1 => vec![
+                ("gruvbox", "Gruvbox Dark"),
+                ("catppuccin", "Catppuccin Mocha"),
+                ("tokyo-night", "Tokyo Night Storm"),
+            ],
+            _ => vec![("library", "Sample GenLang catalog")],
+        }
+    }
+
+    pub fn store_change_category(&mut self, delta: i32) {
+        self.store_category = (self.store_category as i32 + delta).rem_euclid(3) as usize;
+        self.store_cursor = 0;
+    }
+
+    pub fn store_move(&mut self, delta: i32) {
+        let len = self.store_items().len();
+        if len > 0 {
+            self.store_cursor =
+                (self.store_cursor as i32 + delta).clamp(0, len as i32 - 1) as usize;
+        }
+    }
+
+    pub fn store_is_enabled(&self, name: &str) -> bool {
+        match self.store_category {
+            0 => self.store_enabled.plugins.iter().any(|item| item == name),
+            1 => self.store_enabled.themes.iter().any(|item| item == name),
+            _ => self.catalog.is_some(),
+        }
+    }
+
+    /// Açık `g` mağaza eylemiyle paketleri indirir ve eklenti/temayı etkinleştirir.
+    pub fn store_activate(&mut self) {
+        let Some((name, _)) = self.store_items().get(self.store_cursor).copied() else {
+            return;
+        };
+        let Some(config_dir) = config::app_dir() else {
+            self.notify("store: config directory unavailable");
+            return;
+        };
+        if self.store_category < 2 && self.store_is_enabled(name) {
+            if self.store_category == 0 {
+                self.store_enabled.plugins.retain(|item| item != name);
+            } else {
+                self.store_enabled.themes.retain(|item| item != name);
+            }
+            if let Err(err) = pmusic_core::persistence::save_json(
+                &config_dir.join("enabled.json"),
+                &self.store_enabled,
+            ) {
+                self.notify(format!("store state: {err}"));
+            } else {
+                self.reload_lua();
+                self.notify(format!("disabled {name}"));
+            }
+            return;
+        }
+        match pmusic_catalog::store::sync(&config_dir) {
+            Ok(_) => {
+                if self.store_category == 0
+                    && !self.store_enabled.plugins.iter().any(|item| item == name)
+                {
+                    self.store_enabled.plugins.push(name.to_string());
+                } else if self.store_category == 1
+                    && !self.store_enabled.themes.iter().any(|item| item == name)
+                {
+                    self.store_enabled.themes.push(name.to_string());
+                }
+                if self.store_category < 2 {
+                    if let Err(err) = pmusic_core::persistence::save_json(
+                        &config_dir.join("enabled.json"),
+                        &self.store_enabled,
+                    ) {
+                        self.notify(format!("store state: {err}"));
+                    } else {
+                        self.reload_lua();
+                        self.notify(format!("enabled {name}"));
+                    }
+                } else {
+                    self.reload_catalog();
+                    self.notify("sample catalog synced");
+                }
+            }
+            Err(err) => self.notify(format!("store: {err}")),
+        }
+    }
+
+    fn refresh_search(&mut self) {
+        let query = self.search_input.to_lowercase();
+        if query == self.search_query {
+            return;
+        }
+        self.search_query = query;
+        let needle = self.search_input.to_lowercase();
+        self.search_results =
+            self.folders
+                .iter()
+                .flat_map(|folder| folder.tracks.iter())
+                .filter(|track| {
+                    let basic = format!(
+                        "{} {} {}",
+                        track.name,
+                        self.folders
+                            .iter()
+                            .find(|f| f.tracks.iter().any(|item| item.path == track.path))
+                            .map(|f| f.name.as_str())
+                            .unwrap_or(""),
+                        track.path.display()
+                    )
+                    .to_lowercase();
+                    basic.contains(&needle)
+                        || self.catalog.as_ref().is_some_and(|catalog| {
+                            catalog.search_text(&track.path).contains(&needle)
+                        })
+                })
+                .cloned()
+                .collect();
+        self.track_idx = 0;
+    }
+
+    // ---- Kuyruk ----
+
+    /// `a`: parça panelindeyse seçili parçayı, klasör panelindeyse klasörü ekler.
+    pub fn enqueue_selected(&mut self) {
+        if self.focused == Panel::Folders {
+            let tracks = self.current_tracks().to_vec();
+            if tracks.is_empty() {
+                return;
+            }
+            let count = tracks.len();
+            self.queue.extend(tracks);
+            self.save_queue();
+            self.notify(format!(
+                "folder queued: {count} tracks ({})",
+                self.queue.len()
+            ));
+            return;
+        }
+        let Some(track) = self.selected_track() else {
+            return;
+        };
+        self.queue.push(track.clone());
+        self.save_queue();
+        self.notify(format!("queued: {}  ({})", track.name, self.queue.len()));
+    }
+
+    /// Kuyruğun başını çalar; kuyruk boşsa `false` (sıralı geçişe düşülür).
+    pub fn play_from_queue(&mut self) -> bool {
+        if self.queue.is_empty() {
+            return false;
+        }
+        let track = self.queue.remove(0);
+        self.save_queue();
+        let (fi, ti) = self
+            .locate_track(&track.path)
+            .unwrap_or((self.now_folder, self.now_track));
+        self.start_playback(track, fi, ti);
+        true
+    }
+
+    pub fn open_queue(&mut self) {
+        self.show_queue = true;
+        self.queue_cursor = 0;
+    }
+
+    pub fn close_queue(&mut self) {
+        self.show_queue = false;
+    }
+
+    pub fn queue_clear(&mut self) {
+        self.queue.clear();
+        self.queue_cursor = 0;
+        self.save_queue();
+        self.notify("queue cleared");
+    }
+
+    pub fn queue_move_cursor(&mut self, delta: i32) {
+        let len = self.queue.len() as i32;
+        if len == 0 {
+            self.queue_cursor = 0;
+            return;
+        }
+        self.queue_cursor = (self.queue_cursor as i32 + delta).clamp(0, len - 1) as usize;
+    }
+
+    /// Seçili kuyruk girdisini bir sıra yukarı/aşağı taşır.
+    pub fn queue_reorder(&mut self, delta: i32) {
+        let len = self.queue.len();
+        if len == 0 {
+            return;
+        }
+        let from = self.queue_cursor;
+        let to = (from as i32 + delta).clamp(0, len as i32 - 1) as usize;
+        if from == to {
+            return;
+        }
+        let track = self.queue.remove(from);
+        self.queue.insert(to, track);
+        self.queue_cursor = to;
+        self.save_queue();
+    }
+
+    /// Kuyruktaki seçili parçayı hemen çalar ve kuyruktan düşer.
+    pub fn queue_play_selected(&mut self) {
+        if self.queue_cursor >= self.queue.len() {
+            return;
+        }
+        let track = self.queue.remove(self.queue_cursor);
+        self.save_queue();
+        let (fi, ti) = self
+            .locate_track(&track.path)
+            .unwrap_or((self.now_folder, self.now_track));
+        self.start_playback(track, fi, ti);
+        self.queue_cursor = self.queue_cursor.min(self.queue.len().saturating_sub(1));
+    }
+
+    pub fn save_queue(&mut self) {
+        let Some(path) = self.queue_path.clone() else {
+            return;
+        };
+        if let Err(err) = pmusic_core::persistence::save_json(&path, &self.queue) {
+            self.notify(format!("queue save: {err}"));
+        }
+    }
+
+    // ---- Kütüphane ----
+
+    pub fn rescan(&mut self) {
+        match library::scan(&self.root_dir) {
+            Ok(root) => {
+                self.folders = library::flat_folders(&root).into_iter().cloned().collect();
+                self.root = root;
+                self.search_query.clear();
+                if let Some(catalog) = self.catalog.as_ref() {
+                    let flat = library::flat_folders(&self.root);
+                    self.catalog = Some(catalog.resolve(&self.root_dir, &flat));
+                }
+                self.refresh_search();
+                self.clamp_selection();
+            }
+            Err(err) => self.notify(format!("rescan: {err}")),
+        }
+    }
+
+    pub fn reload_catalog(&mut self) {
+        let folders = library::flat_folders(&self.root);
+        let options = CatalogOptions {
+            music_dir: self.root_dir.clone(),
+            config_dir: config::app_dir().unwrap_or_default(),
+            converter: None,
+        };
+        match pmusic_catalog::load(&options, &folders) {
+            Ok(overlay) => self.catalog = overlay,
+            // GenLang is deliberately optional: a missing CLI does not break local playback.
+            Err(pmusic_catalog::LoadError::Convert(
+                pmusic_catalog::ConvertError::GenLangMissing,
+            )) => {
+                self.catalog = None;
+            }
+            Err(err) => self.notify(format!("catalog: {err}")),
+        }
+    }
+
+    fn start_watcher(&mut self) {
+        let (sender, receiver) = mpsc::channel();
+        let watcher = notify::recommended_watcher(move |event| {
+            let _ = sender.send(event);
+        });
+        match watcher {
+            Ok(mut watcher) => match watcher.watch(&self.root_dir, RecursiveMode::Recursive) {
+                Ok(()) => {
+                    self.watcher = Some(watcher);
+                    self.watch_rx = Some(receiver);
+                }
+                Err(err) => self.notify(format!("library watcher: {err}")),
+            },
+            Err(err) => self.notify(format!("library watcher: {err}")),
+        }
+    }
+
+    pub fn playlist_names(&self) -> Vec<String> {
+        self.catalog
+            .as_ref()
+            .map(|catalog| {
+                catalog
+                    .playlists
+                    .iter()
+                    .map(|playlist| playlist.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn view_playlist(&mut self, name: &str) -> Result<(), String> {
+        let playlist = self
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.playlist(name))
+            .cloned()
+            .ok_or_else(|| format!("playlist not found: {name}"))?;
+        self.catalog_view = Some((playlist.name.clone(), playlist.tracks));
+        if let Some(index) = self
+            .playlist_names()
+            .iter()
+            .position(|item| item.eq_ignore_ascii_case(name))
+        {
+            self.left_cursor = self.folders.len() + index;
+        }
+        self.track_idx = 0;
+        self.focus_tracks();
+        self.notify(format!("playlist: {}", playlist.name));
+        Ok(())
+    }
+
+    pub fn queue_playlist(&mut self, name: &str) -> Result<(), String> {
+        let playlist = self
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.playlist(name))
+            .cloned()
+            .ok_or_else(|| format!("playlist not found: {name}"))?;
+        self.queue.extend(playlist.tracks.iter().cloned());
+        self.save_queue();
+        self.notify(format!(
+            "queued playlist: {} ({})",
+            playlist.name,
+            playlist.tracks.len()
+        ));
+        Ok(())
+    }
+
+    pub fn show_type(&mut self, name: &str) -> Result<(), String> {
+        let Some((type_name, tracks, missing)) = self
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.tracks_of_type(name))
+        else {
+            return Err(format!("type not found: {name}"));
+        };
+        self.catalog_view = Some((type_name.clone(), tracks));
+        self.track_idx = 0;
+        self.focus_tracks();
+        self.notify(if missing.is_empty() {
+            format!("type: {type_name}")
+        } else {
+            format!("type: {type_name} · {} unmatched", missing.len())
+        });
+        Ok(())
+    }
+
+    pub fn clear_catalog_view(&mut self) {
+        self.catalog_view = None;
+        self.clamp_selection();
+    }
+
+    pub fn inspect_selected(&mut self) {
+        let Some(track) = self.selected_track() else {
+            return;
+        };
+        let Some(info) = self
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.entity_by_path(&track.path))
+        else {
+            self.notify("catalog: selected track has no entity");
+            return;
+        };
+        self.notify(format!(
+            "{} · {} · type {} · sets {}",
+            info.title,
+            info.artist,
+            info.type_name,
+            info.sets.join(", ")
+        ));
+    }
+
+    pub fn mascot(&self) -> [&'static str; 3] {
+        match self.state() {
+            State::Playing => MASCOT_PLAYING[self.mascot_frame],
+            State::Paused => MASCOT_PAUSED,
+            State::Stopped => MASCOT_STOPPED,
+        }
+    }
+
+    pub fn pause(&mut self) {
+        if let Some(player) = self.player.as_mut() {
+            player.pause();
+        }
+    }
+
+    pub fn resume(&mut self) {
+        if let Some(player) = self.player.as_mut() {
+            player.resume();
+        }
+    }
+
+    /// Verilen parçayı kütüphanedeki konumuyla çalar (`:play`).
+    pub fn play_track(&mut self, track: Track) {
+        let (fi, ti) = self
+            .locate_track(&track.path)
+            .unwrap_or((self.folder_idx, self.track_idx));
+        self.start_playback(track, fi, ti);
+    }
+
+    pub fn set_volume(&mut self, value: f32) {
+        self.muted_volume = None;
+        self.player_set_volume(value);
+    }
+
+    pub fn volume_percent(&self) -> u32 {
+        (self.volume * 100.0).round() as u32
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.muted_volume.is_some()
+    }
+
+    pub fn mute(&mut self) {
+        if self.muted_volume.is_none() {
+            self.muted_volume = Some(self.volume);
+            self.player_set_volume(0.0);
+        }
+    }
+
+    pub fn unmute(&mut self) {
+        if let Some(previous) = self.muted_volume.take() {
+            self.player_set_volume(previous);
+        }
+    }
+
+    pub fn toggle_mute(&mut self) {
+        if self.is_muted() {
+            self.unmute();
+        } else {
+            self.mute();
+        }
+    }
+
+    // ---- Komut satırı ----
+
+    pub fn open_command(&mut self) {
+        self.command_active = true;
+        self.command_input.clear();
+        self.command_history.reset("");
+    }
+
+    pub fn close_command(&mut self) {
+        self.command_active = false;
+        self.command_input.clear();
+    }
+
+    pub fn command_push(&mut self, ch: char) {
+        self.command_input.push(ch);
+    }
+
+    pub fn command_pop(&mut self) {
+        self.command_input.pop();
+    }
+
+    pub fn command_history_prev(&mut self) {
+        if let Some(entry) = self.command_history.previous() {
+            self.command_input = entry;
+        }
+    }
+
+    pub fn command_history_next(&mut self) {
+        if let Some(entry) = self.command_history.next_entry() {
+            self.command_input = entry;
+        }
+    }
+
+    /// Tab: tek öneriyse uygula, birden çoksa ortak öneke kadar doldur.
+    pub fn command_complete(&mut self) {
+        let suggestions = command::complete(&self.command_input);
+        if suggestions.is_empty() {
+            return;
+        }
+        if suggestions.len() == 1 {
+            self.command_input = format!("{} ", suggestions[0]);
+            return;
+        }
+        let prefix = longest_common_prefix(&suggestions);
+        if prefix.len()
+            > self
+                .command_input
+                .trim_start_matches(':')
+                .trim_start()
+                .len()
+        {
+            self.command_input = format!(":{prefix}");
+        } else {
+            self.notify(suggestions.join("  "));
+        }
+    }
+
+    /// `:` satırını çalıştırır ve etkisini uygular.
+    pub fn run_command(&mut self) {
+        let line = self.command_input.clone();
+        self.command_active = false;
+        self.command_input.clear();
+        self.command_history.add(&line);
+        if let Err(err) = self.command_history.save() {
+            self.notify(format!("history: {err}"));
+        }
+
+        let first = line.trim().trim_start_matches(':').trim();
+        if first.is_empty() {
+            return;
+        }
+        let name = first.split_whitespace().next().unwrap_or_default();
+        let Some(command_def) = command::find(name.trim_end_matches('!')) else {
+            self.notify(format!("unknown command: {name}"));
+            return;
+        };
+        let parsed = match command::parser::parse(&line, command_def.value_flags) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                self.notify(err.message);
+                return;
+            }
+        };
+
+        match (command_def.execute)(self, &parsed) {
+            Ok(outcome) => self.apply_outcome(outcome),
+            Err(err) => self.notify(err),
+        }
+    }
+
+    fn apply_outcome(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::None => {}
+            Outcome::Message(message) | Outcome::Error(message) => self.notify(message),
+            Outcome::OpenQueue => self.open_queue(),
+            Outcome::OpenHelp(filter) => {
+                self.command_help = Some(CommandHelp { filter, scroll: 0 });
+            }
+            Outcome::OpenSearch(query) => {
+                self.open_search();
+                if !query.is_empty() {
+                    self.set_search_input(query);
+                }
+            }
+            Outcome::OpenOnlineSearch {
+                query,
+                download,
+                folder,
+            } => {
+                self.open_online_search_in_folder(query, download, folder.map(PathBuf::from));
+                if !self.online_query.is_empty() {
+                    self.submit_online_search();
+                }
+            }
+            Outcome::ShowPlaylist(name) => {
+                if let Err(err) = self.view_playlist(&name) {
+                    self.notify(err);
+                }
+            }
+            Outcome::QueuePlaylist(name) => {
+                if let Err(err) = self.queue_playlist(&name) {
+                    self.notify(err);
+                }
+            }
+            Outcome::ShowType(name) => {
+                if let Err(err) = self.show_type(&name) {
+                    self.notify(err);
+                }
+            }
+            Outcome::InspectSelected => self.inspect_selected(),
+            Outcome::OpenCover => self.open_cover(),
+            Outcome::OpenStats { period, artist } => self.open_stats(&period, artist),
+            Outcome::ClearCatalogView => self.clear_catalog_view(),
+            Outcome::RescanLibrary => {
+                self.rescan();
+                self.reload_catalog();
+                self.notify(format!("Library reloaded: {} folders", self.folders.len()));
+            }
+            Outcome::ReloadLua => self.reload_lua(),
+            Outcome::Quit => self.should_quit = true,
+            Outcome::NotImplemented(message) => self.notify(message),
+        }
+    }
+
+    /// `:help` içeriği: komut adları, kısayollar ya da tek komut ayrıntısı.
+    pub fn help_entries(&self) -> Vec<String> {
+        let Some(help) = self.command_help.as_ref() else {
+            return Vec::new();
+        };
+        let Some(filter) = help.filter.as_deref() else {
+            return command::registry()
+                .iter()
+                .map(|command| {
+                    format!(
+                        "{:<10} {:<12} {}",
+                        command.name, command.category, command.summary
+                    )
+                })
+                .collect();
+        };
+        match filter {
+            "commands" => command::registry()
+                .iter()
+                .map(|command| command.help_line())
+                .collect(),
+            "keys" => crate::render::help_rows()
+                .iter()
+                .map(|(key, label)| format!("{key:<14} {label}"))
+                .collect(),
+            name => match command::find(name) {
+                Some(command) => vec![
+                    format!(":{} — {}", command.name, command.summary),
+                    format!("kategori: {}", command.category),
+                    format!("kullanım: {}", command.usage),
+                    if command.aliases.is_empty() {
+                        "alias: yok".to_string()
+                    } else {
+                        format!("alias: {}", command.aliases.join(", "))
+                    },
+                ],
+                None => vec![format!("bilinmeyen komut: {name}")],
+            },
+        }
+    }
+
+    pub fn history_summary(&self, count: usize) -> String {
+        let entries = self.command_history.entries();
+        if entries.is_empty() {
+            return "history boş".to_string();
+        }
+        let start = entries.len().saturating_sub(count);
+        entries[start..].join(" · ")
+    }
+
+    pub fn clear_command_history(&mut self) {
+        self.command_history.clear();
+        if let Err(err) = self.command_history.save() {
+            self.notify(format!("history: {err}"));
+        }
+    }
+
+    pub fn help_move(&mut self, delta: i32) {
+        let max = self.help_entries().len().saturating_sub(1) as i32;
+        if let Some(help) = self.command_help.as_mut() {
+            help.scroll = (help.scroll as i32 + delta).clamp(0, max) as usize;
+        }
+    }
+
+    pub fn close_command_help(&mut self) {
+        self.command_help = None;
+    }
+
+    pub fn shutdown(&mut self) {
+        self.inhibitor.uninhibit();
+        self.watcher = None;
+        self.watch_rx = None;
+        if let Some(stats) = self.listening.as_mut() {
+            stats.finish(false, Local::now());
+            let _ = stats.save();
+        }
+        if let Some(lua) = self.lua_engine.as_mut() {
+            lua.close();
+        }
+        if let Some(mut player) = self.player.take() {
+            player.close();
+        }
+        self.should_quit = true;
+    }
+
+    pub fn reload_lua(&mut self) {
+        if self.lua_engine.is_none() {
+            let mut lua = LuaEngine::new();
+            lua.set_music_dir(self.root_dir.to_string_lossy().to_string());
+            self.lua_engine = Some(lua);
+        }
+        if let Some(lua) = self.lua_engine.as_mut() {
+            match lua.load() {
+                Ok(()) => {
+                    self.theme = lua.theme().into();
+                    self.styles = Styles::from_theme(&self.theme);
+                    self.notify("lua reloaded");
+                }
+                Err(err) => self.notify(format!("lua error: {err}")),
+            }
+        }
+    }
+
+    pub fn stats_summary(&self, period: &str, artist: Option<&str>) -> String {
+        let Some(stats) = self.listening.as_ref() else {
+            return "listening stats unavailable".into();
+        };
+        let now = Local::now();
+        let summary = if let Some(artist) = artist {
+            stats.artist(artist)
+        } else {
+            match period {
+                "today" => stats.today(now),
+                "week" => stats.week(now),
+                _ => stats.all_time(),
+            }
+        };
+        format!(
+            "plays {} · completed {} · skipped {} · listening {}s",
+            summary.plays, summary.completions, summary.skips, summary.listening_seconds
+        )
+    }
+
+    pub fn open_stats(&mut self, period: &str, artist: Option<String>) {
+        let Some(store) = self.listening.as_ref() else {
+            self.notify("listening stats unavailable");
+            return;
+        };
+        let summary: ListenSummary = if let Some(artist) = artist.as_deref() {
+            store.artist(artist)
+        } else {
+            match period {
+                "today" => store.today(Local::now()),
+                "week" => store.week(Local::now()),
+                _ => store.all_time(),
+            }
+        };
+        let title = artist
+            .map(|name| format!("STATS · ARTIST · {name}"))
+            .unwrap_or_else(|| format!("STATS · {}", period.to_uppercase()));
+        let mut lines = vec![
+            format!("Listening: {}s", summary.listening_seconds),
+            format!("Plays: {}", summary.plays),
+            format!("Completed: {}", summary.completions),
+            format!("Skipped: {}", summary.skips),
+            String::new(),
+            "Top tracks by listening time:".into(),
+        ];
+        lines.extend(summary.top.iter().enumerate().map(|(index, track)| {
+            let artist = if track.track.artist.is_empty() {
+                String::new()
+            } else {
+                format!("{} — ", track.track.artist)
+            };
+            format!(
+                "{:>2}. {artist}{} · {}s · {} plays",
+                index + 1,
+                track.track.name,
+                track.listening_seconds,
+                track.plays
+            )
+        }));
+        if lines.len() == 6 {
+            lines.push("No listening data yet.".into());
+        }
+        self.stats_scroll = 0;
+        self.stats_view = Some(StatsView { title, lines });
+    }
+
+    pub fn close_stats(&mut self) {
+        self.stats_view = None;
+    }
+
+    pub fn stats_scroll(&mut self, delta: i32) {
+        if let Some(stats) = &self.stats_view {
+            let maximum = stats.lines.len().saturating_sub(1) as i32;
+            self.stats_scroll = (self.stats_scroll as i32 + delta).clamp(0, maximum) as usize;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// Geçici kütüphane: iki klasör, beş parça.
+    fn library_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for rel in [
+            "Jazz/01 Blue in Green.mp3",
+            "Jazz/02 So What.mp3",
+            "Jazz/03 Freddie Freeloader.mp3",
+            "Rock/01 Fade to Black.flac",
+            "Rock/02 One.flac",
+        ] {
+            let path = dir.path().join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"").unwrap();
+        }
+        dir
+    }
+
+    fn app() -> (tempfile::TempDir, App) {
+        let dir = library_dir();
+        let app = App::new_offline(dir.path()).unwrap();
+        (dir, app)
+    }
+
+    #[test]
+    fn scans_two_folders_and_five_tracks() {
+        let (_dir, app) = app();
+        assert_eq!(app.folders.len(), 2);
+        assert_eq!(app.track_count(), 5);
+        assert_eq!(app.folders[0].name, "Jazz");
+    }
+
+    #[test]
+    fn navigation_clamps_at_edges() {
+        let (_dir, mut app) = app();
+        app.move_up();
+        assert_eq!(app.folder_idx, 0);
+
+        app.move_down();
+        assert_eq!(app.folder_idx, 1);
+        app.move_down();
+        assert_eq!(app.folder_idx, 1, "son klasörde durmalı");
+
+        app.focus_tracks();
+        app.move_down();
+        app.move_down();
+        app.move_down();
+        assert_eq!(app.track_idx, 1, "iki parçalı klasörde sınır 1");
+    }
+
+    #[test]
+    fn enter_on_folder_moves_focus_then_plays() {
+        let (_dir, mut app) = app();
+        app.activate();
+        assert_eq!(app.focused, Panel::Tracks);
+        assert!(app.now_playing.is_none());
+
+        app.activate();
+        let now = app.now_playing.clone().unwrap();
+        assert_eq!(now.name, "01 Blue in Green");
+        assert_eq!((app.now_folder, app.now_track), (0, 0));
+    }
+
+    #[test]
+    fn next_and_prev_walk_across_folders() {
+        let (_dir, mut app) = app();
+        app.focus_tracks();
+        app.play_selected();
+        app.play_next();
+        assert_eq!(app.now_playing.as_ref().unwrap().name, "02 So What");
+        app.play_next();
+        assert_eq!(
+            app.now_playing.as_ref().unwrap().name,
+            "03 Freddie Freeloader"
+        );
+        app.play_next();
+        assert_eq!(
+            app.now_playing.as_ref().unwrap().name,
+            "01 Fade to Black",
+            "klasör sonunda sonraki klasöre geçmeli"
+        );
+        app.play_prev();
+        assert_eq!(
+            app.now_playing.as_ref().unwrap().name,
+            "03 Freddie Freeloader"
+        );
+    }
+
+    #[test]
+    fn next_at_end_of_library_does_nothing() {
+        let (_dir, mut app) = app();
+        app.folder_idx = 1;
+        app.focus_tracks();
+        app.track_idx = 1;
+        app.play_selected();
+        let before = app.now_playing.clone();
+        app.play_next();
+        assert_eq!(app.now_playing, before);
+    }
+
+    #[test]
+    fn finish_without_loop_advances_and_stops_at_end() {
+        let (_dir, mut app) = app();
+        app.folder_idx = 1;
+        app.focus_tracks();
+        app.track_idx = 1;
+        app.play_selected();
+        app.on_track_finished();
+        assert!(app.now_playing.is_none(), "son parçada liste biter");
+    }
+
+    #[test]
+    fn finish_with_loop_replays_same_track() {
+        let (_dir, mut app) = app();
+        app.focus_tracks();
+        app.play_selected();
+        app.toggle_loop();
+        let before = app.now_playing.clone();
+        app.on_track_finished();
+        assert_eq!(app.now_playing, before);
+        assert!(app.loop_enabled);
+    }
+
+    #[test]
+    fn queue_takes_priority_over_sequential_next() {
+        let (_dir, mut app) = app();
+        app.focus_tracks();
+        app.track_idx = 2;
+        app.enqueue_selected();
+        assert_eq!(app.queue.len(), 1);
+
+        app.track_idx = 0;
+        app.play_selected();
+        app.on_track_finished();
+        assert_eq!(
+            app.now_playing.as_ref().unwrap().name,
+            "03 Freddie Freeloader",
+            "kuyruk sıralı geçişin önüne geçmeli"
+        );
+        assert!(app.queue.is_empty());
+    }
+
+    #[test]
+    fn enqueue_folder_adds_all_tracks() {
+        let (_dir, mut app) = app();
+        app.folder_idx = 0;
+        app.enqueue_selected();
+        assert_eq!(app.queue.len(), 3);
+    }
+
+    #[test]
+    fn queue_reorder_and_clear() {
+        let (_dir, mut app) = app();
+        app.focus_tracks();
+        app.track_idx = 0;
+        app.enqueue_selected();
+        app.track_idx = 1;
+        app.enqueue_selected();
+        app.track_idx = 2;
+        app.enqueue_selected();
+
+        app.queue_cursor = 2;
+        app.queue_reorder(-1);
+        assert_eq!(app.queue[1].name, "03 Freddie Freeloader");
+        assert_eq!(app.queue_cursor, 1);
+
+        app.queue_clear();
+        assert!(app.queue.is_empty());
+        assert_eq!(app.queue_cursor, 0);
+    }
+
+    #[test]
+    fn search_filters_by_name_and_folder() {
+        let (_dir, mut app) = app();
+        app.open_search();
+        app.set_search_input("so what");
+        assert_eq!(app.current_tracks().len(), 1);
+        assert_eq!(app.current_tracks()[0].name, "02 So What");
+
+        app.set_search_input("rock");
+        assert_eq!(app.current_tracks().len(), 2, "klasör adı da aranmalı");
+
+        app.close_search();
+        assert_eq!(app.current_tracks().len(), 3, "arama kapanınca klasöre dön");
+    }
+
+    #[test]
+    fn search_play_locates_library_position() {
+        let (_dir, mut app) = app();
+        app.open_search();
+        app.set_search_input("fade");
+        app.focus_tracks();
+        app.play_selected();
+        assert_eq!((app.now_folder, app.now_track), (1, 0));
+        app.play_next();
+        assert_eq!(app.now_playing.as_ref().unwrap().name, "02 One");
+    }
+
+    #[test]
+    fn volume_is_clamped_and_steps_by_ten_percent() {
+        let (_dir, mut app) = app();
+        for _ in 0..12 {
+            app.volume_up();
+        }
+        assert_eq!(app.volume, 1.0);
+        for _ in 0..12 {
+            app.volume_down();
+        }
+        assert_eq!(app.volume, 0.0);
+        app.volume_up();
+        assert!((app.volume - 0.1).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn notification_expires() {
+        let (_dir, mut app) = app();
+        app.notify("deneme");
+        assert_eq!(app.notification(), Some("deneme"));
+        app.notification = Some(Notification {
+            text: "eski".into(),
+            until: Instant::now() - Duration::from_secs(1),
+        });
+        assert_eq!(app.notification(), None);
+        app.tick();
+        assert_eq!(app.notification(), None);
+    }
+
+    #[test]
+    fn rescan_picks_up_new_files() {
+        let (dir, mut app) = app();
+        fs::write(dir.path().join("Rock/03 Yeni.flac"), b"").unwrap();
+        app.rescan();
+        assert_eq!(app.track_count(), 6);
+        assert_eq!(app.folders[1].tracks.len(), 3);
+    }
+
+    #[test]
+    fn queue_survives_restart() {
+        let (dir, mut app) = app();
+        let queue_path = dir.path().join("queue.json");
+        app.set_queue_path(Some(queue_path.clone()));
+
+        app.focus_tracks();
+        app.enqueue_selected();
+        assert!(queue_path.exists(), "kuyruk diske yazılmalı");
+        let raw = fs::read_to_string(&queue_path).unwrap();
+        assert!(raw.contains("\"Name\""), "Go alan adları korunmalı: {raw}");
+
+        // Yeni oturum: aynı dosyadan geri yükle.
+        let mut fresh = App::new_offline(dir.path()).unwrap();
+        fresh.set_queue_path(Some(queue_path));
+        fresh.load_saved_queue();
+        assert_eq!(fresh.queue.len(), 1);
+        assert_eq!(fresh.queue[0].name, "01 Blue in Green");
+    }
+
+    #[test]
+    fn tick_interval_depends_on_playback() {
+        let (_dir, app) = app();
+        assert_eq!(app.tick_interval(), IDLE_TICK);
+    }
+
+    #[test]
+    fn store_categories_and_cursor_are_navigable() {
+        let (_dir, mut app) = app();
+        app.open_store();
+        assert!(app.show_store);
+        assert_eq!(app.store_items().len(), 7);
+        app.store_change_category(1);
+        assert_eq!(app.store_items().len(), 3);
+        app.store_move(20);
+        assert_eq!(app.store_cursor, 2);
+        app.store_change_category(1);
+        assert_eq!(app.store_items()[0].0, "library");
+        app.close_store();
+        assert!(!app.show_store);
+    }
+
+    #[test]
+    fn catalog_playlist_is_visible_and_selectable_from_left_panel() {
+        let (dir, mut app) = app();
+        let track = app.folders[0].tracks[0].clone();
+        let json = format!(
+            r#"{{"sets":[{{"name":"Gece"}}],"entities":[{{"name":"song","type":"Parca","value":{{"baslik":"So What","path":"{}"}}}}],"memberships":[{{"entity":"song","set":"Gece"}}]}}"#,
+            track.path.display()
+        );
+        let doc = pmusic_catalog::parse_json(json.as_bytes()).unwrap();
+        let flat = pmusic_core::library::flat_folders(&app.root);
+        app.catalog = Some(pmusic_catalog::build(
+            dir.path().join("library.gl"),
+            doc,
+            dir.path(),
+            &flat,
+        ));
+        assert_eq!(app.left_len(), app.folders.len() + 1);
+        app.focus_folders();
+        for _ in 0..app.folders.len() {
+            app.move_down();
+        }
+        assert_eq!(app.left_cursor, app.folders.len());
+        assert_eq!(app.catalog_view.as_ref().unwrap().0, "Gece");
+        assert_eq!(app.current_tracks(), &[track]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn online_search_runs_in_background_and_can_be_cancelled() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (dir, mut app) = app();
+        let binary = dir.path().join("slow-yt-dlp");
+        fs::write(&binary, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+        app.set_online_binary(binary);
+        app.open_online_search("a song", false);
+        let started = Instant::now();
+        app.submit_online_search();
+        assert!(started.elapsed() < Duration::from_millis(250));
+        assert!(app.online_busy);
+        assert_eq!(app.tick_interval(), PLAYING_TICK);
+        app.cancel_online_job();
+        assert!(!app.online_busy);
+        assert_eq!(app.online_state, "cancelling…");
+    }
+
+    #[test]
+    fn stats_command_view_shows_totals_and_top_tracks() {
+        let (_dir, mut app) = app();
+        let mut stats = ListenStore::load("").unwrap();
+        let now = Local::now();
+        stats.start(
+            ListenTrack {
+                path: "/music/track.mp3".into(),
+                name: "Track One".into(),
+                artist: "Artist".into(),
+                album: "Album".into(),
+            },
+            now,
+        );
+        stats.listen(chrono::Duration::seconds(65), now);
+        stats.finish(true, now);
+        app.listening = Some(stats);
+        app.open_stats("all", None);
+        let view = app.stats_view.as_ref().unwrap();
+        assert!(view.lines.iter().any(|line| line.contains("Plays: 1")));
+        assert!(
+            view.lines
+                .iter()
+                .any(|line| line.contains("Artist — Track One"))
+        );
+        app.stats_scroll(50);
+        assert!(app.stats_scroll > 0);
+        app.close_stats();
+        assert!(app.stats_view.is_none());
+    }
+}

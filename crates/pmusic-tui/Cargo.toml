@@ -1,0 +1,26 @@
+[package]
+name = "pmusic-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+crossterm.workspace = true
+dirs.workspace = true
+notify.workspace = true
+pmusic-audio = { path = "../pmusic-audio" }
+pmusic-catalog = { path = "../pmusic-catalog" }
+pmusic-cover = { path = "../pmusic-cover" }
+pmusic-core = { path = "../pmusic-core" }
+pmusic-listen = { path = "../pmusic-listen" }
+pmusic-lua = { path = "../pmusic-lua" }
+pmusic-search = { path = "../pmusic-search" }
+ratatui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
