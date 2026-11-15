@@ -1,5 +1,11 @@
 # Değişiklik günlüğü
 
+## 2026-11-15 — README performans bulguları ve görseller
+
+- README'ye Go/Rust ölçüm tablosu, yöntem ve sınırlar notu eklendi; CI, lisans
+  ve Rust rozetleriyle birlikte iki yeni görsel (`assets/pmusic-tui-preview.svg`,
+  `assets/performance.svg`) kullanıldı.
+
 ## 2026-11-15 — Build metadata
 
 - Cargo build script HEAD/index değişince yeniden çalışır; sürüm binary'sindeki
