@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="390" viewBox="0 0 980 390" role="img" aria-labelledby="title desc">
+  <title id="title">Go and Rust pmusic benchmark comparison</title>
+  <desc id="desc">Warm-cache local results: TUI startup 37.9 ms Go versus 19.6 ms Rust, memory 22.8 versus 12.5 MiB, scan 1.343 versus 1.229 milliseconds, release binary 10.24 versus 7.54 megabytes.</desc>
+  <rect width="980" height="390" rx="18" fill="#1e2030"/>
+  <text x="32" y="42" fill="#cad3f5" font-family="Inter,Arial,sans-serif" font-size="22" font-weight="700">Yerel ölçüm · Go ve Rust</text>
+  <circle cx="720" cy="35" r="6" fill="#e5c890"/><text x="735" y="40" fill="#a5adcb" font-family="Inter,Arial,sans-serif" font-size="13">Go</text>
+  <circle cx="800" cy="35" r="6" fill="#8aadf4"/><text x="815" y="40" fill="#a5adcb" font-family="Inter,Arial,sans-serif" font-size="13">Rust</text>
+  <g font-family="Inter,Arial,sans-serif">
+    <text x="32" y="99" fill="#cad3f5" font-size="15" font-weight="600">İlk TUI karesi · ms ↓</text>
+    <rect x="240" y="78" width="380" height="15" rx="7" fill="#e5c890"/><text x="630" y="91" fill="#e5c890" font-size="13">37,9</text>
+    <rect x="240" y="101" width="196" height="15" rx="7" fill="#8aadf4"/><text x="446" y="114" fill="#8aadf4" font-size="13">19,6</text>
+
+    <text x="32" y="169" fill="#cad3f5" font-size="15" font-weight="600">Bellek · MiB ↓</text>
+    <rect x="240" y="148" width="330" height="15" rx="7" fill="#e5c890"/><text x="580" y="161" fill="#e5c890" font-size="13">22,8</text>
+    <rect x="240" y="171" width="181" height="15" rx="7" fill="#8aadf4"/><text x="431" y="184" fill="#8aadf4" font-size="13">12,5</text>
+
+    <text x="32" y="239" fill="#cad3f5" font-size="15" font-weight="600">4k parça tarama · ms ↓</text>
+    <rect x="240" y="218" width="210" height="15" rx="7" fill="#e5c890"/><text x="460" y="231" fill="#e5c890" font-size="13">1,343</text>
+    <rect x="240" y="241" width="192" height="15" rx="7" fill="#8aadf4"/><text x="442" y="254" fill="#8aadf4" font-size="13">1,229</text>
+
+    <text x="32" y="309" fill="#cad3f5" font-size="15" font-weight="600">Release binary · MB ↓</text>
+    <rect x="240" y="288" width="320" height="15" rx="7" fill="#e5c890"/><text x="570" y="301" fill="#e5c890" font-size="13">10,24</text>
+    <rect x="240" y="311" width="236" height="15" rx="7" fill="#8aadf4"/><text x="486" y="324" fill="#8aadf4" font-size="13">7,54</text>
+  </g>
+  <text x="32" y="365" fill="#7f849c" font-family="Inter,Arial,sans-serif" font-size="12">Sıcak cache; startup PTY 100×30; tarama 8×500 boş MP3. Yön gösterici tek-makine ölçümü, benchmark garantisi değil.</text>
+</svg>

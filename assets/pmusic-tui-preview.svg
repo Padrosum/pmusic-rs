@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
+  <title id="title">pmusic-rs terminal interface preview</title>
+  <desc id="desc">Illustrative Ratatui layout with library folders, tracks, player controls, progress, and keyboard hints.</desc>
+  <defs>
+    <linearGradient id="screen" x2="0" y2="1"><stop stop-color="#1e2030"/><stop offset="1" stop-color="#181825"/></linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#08080f" flood-opacity=".45"/></filter>
+  </defs>
+  <rect width="1200" height="760" rx="24" fill="#11111b"/>
+  <rect x="32" y="28" width="1136" height="704" rx="18" fill="url(#screen)" stroke="#363a4f" stroke-width="2" filter="url(#shadow)"/>
+  <rect x="33" y="29" width="1134" height="54" rx="17" fill="#1e2030"/>
+  <rect x="50" y="40" width="152" height="34" rx="8" fill="#8aadf4"/>
+  <text x="70" y="64" fill="#181825" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20" font-weight="800">♪ PMUSIC</text>
+  <text x="225" y="64" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700">LIBRARY</text>
+  <text x="330" y="64" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">4 folders · 38 tracks</text>
+  <g transform="translate(1010 44)" fill="#a6da95">
+    <rect x="0" y="17" width="5" height="13" rx="2"/><rect x="10" y="7" width="5" height="23" rx="2"/><rect x="20" y="0" width="5" height="30" rx="2"/><rect x="30" y="11" width="5" height="19" rx="2"/><rect x="40" y="4" width="5" height="26" rx="2"/>
+  </g>
+  <text x="1075" y="64" fill="#a6da95" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700">READY</text>
+
+  <rect x="50" y="104" width="350" height="478" rx="14" fill="#24273a" stroke="#8aadf4" stroke-width="2"/>
+  <text x="72" y="139" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700">COLLECTIONS</text>
+  <text x="350" y="139" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">04</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16">
+    <text x="74" y="187" fill="#cad3f5">  Classic Rock</text>
+    <text x="74" y="229" fill="#cad3f5">  Electronic</text>
+    <rect x="62" y="244" width="326" height="38" rx="7" fill="#363a4f"/>
+    <text x="76" y="269" fill="#f4dbd6" font-weight="700">› Jazz</text>
+    <text x="74" y="311" fill="#cad3f5">  Lo-fi</text>
+    <text x="74" y="368" fill="#a6da95">♫ Evening set</text>
+    <text x="74" y="410" fill="#a6da95">♫ Favorites</text>
+  </g>
+  <text x="72" y="551" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Folders and playlists stay local.</text>
+
+  <rect x="420" y="104" width="730" height="478" rx="14" fill="#24273a" stroke="#494d64" stroke-width="2"/>
+  <text x="444" y="139" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700">TRACKS · JAZZ</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">
+    <text x="450" y="184" fill="#5b6078">  1.</text><text x="494" y="184" fill="#cad3f5">Autumn Leaves</text>
+    <text x="450" y="224" fill="#5b6078">  2.</text><text x="494" y="224" fill="#cad3f5">Blue in Green</text>
+    <rect x="438" y="240" width="690" height="38" rx="7" fill="#363a4f"/>
+    <text x="454" y="265" fill="#a6da95" font-weight="700">▶  3. So What</text>
+    <text x="450" y="305" fill="#5b6078">  4.</text><text x="494" y="305" fill="#cad3f5">Take Five</text>
+    <text x="450" y="345" fill="#5b6078">  5.</text><text x="494" y="345" fill="#cad3f5">Freddie Freeloader</text>
+  </g>
+  <g transform="translate(1045 154)" fill="none" stroke="#8aadf4" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 24 Q32 -3 59 24 Q32 52 5 24Z"/><circle cx="32" cy="24" r="10" fill="#363a4f"/><circle cx="32" cy="24" r="3" fill="#8aadf4"/>
+  </g>
+  <text x="1040" y="225" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">♪  ♪</text>
+
+  <rect x="50" y="600" width="1100" height="46" rx="10" fill="#1e2030"/>
+  <text x="72" y="629" fill="#a6da95" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="700">▶</text>
+  <text x="100" y="629" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">Miles Davis — So What</text>
+  <text x="1060" y="629" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">2:14 / 9:22   90%</text>
+  <text x="72" y="677" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">2:14</text>
+  <rect x="130" y="668" width="840" height="7" rx="4" fill="#363a4f"/>
+  <rect x="130" y="668" width="228" height="7" rx="4" fill="#8aadf4"/>
+  <circle cx="358" cy="671.5" r="7" fill="#8aadf4"/>
+  <text x="990" y="677" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">9:22</text>
+  <text x="72" y="715" fill="#c6a0f6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">j/k move   h/l panel   enter play   space pause   n/p skip   : command   ? help   q quit</text>
+</svg>

@@ -1,9 +1,15 @@
 # pmusic-rs
 
+[![CI](https://github.com/Padrosum/pmusic-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/Padrosum/pmusic-rs/actions/workflows/ci.yml)
+[![Lisans: GPL-3.0-or-later](https://img.shields.io/badge/lisans-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/rust-2024-orange.svg)](https://www.rust-lang.org/)
+
 **Terminalden hızlı, klavye odaklı yerel müzik çalar.** `pmusic-rs`,
 [Go ile yazılmış pmusic'in](https://github.com/Padrosum/pmusic) Rust portudur.
 Yerel müzik kütüphanesi ve dinleme, internet veya hesap gerektirmez; YouTube,
 GenLang mağazası ve kapak araması isteğe bağlıdır.
+
+![pmusic-rs terminal arayüzü](assets/pmusic-tui-preview.svg)
 
 > **Parite durumu:** 100 maddelik uygulama planı tamamlandı. Ağırlıklı davranış
 > paritesi tahmini **87,7/100**; bu, Go testlerinin tamamının birebir taşındığı
@@ -130,6 +136,30 @@ Komut satırında `Tab` tamamlama, `↑` / `↓` kalıcı geçmiş içindir.
 Kalıcı dosyalar atomik yazılır; dosya izinleri `0600`, oluşturulan config
 dizinleri `0700` olur. Rust ve Go sürümlerini yan yana kurup aynı arşiv ve
 yapılandırmayla kullanabilirsin.
+
+## Performans
+
+Aynı makinede, aynı fixture'larla Go ve Rust sürümleri karşılaştırıldı
+(sıcak dosya önbelleği):
+
+![Go ve Rust pmusic ölçüm karşılaştırması](assets/performance.svg)
+
+| Ölçüm | Go | Rust | Fark |
+|---|---|---|---|
+| İlk TUI karesi (medyan, 9 koşu) | 37,9 ms | **19,6 ms** | %48 daha kısa |
+| İlk karede RSS | 22,8 MiB | **12,5 MiB** | %45 daha az |
+| 4.000 parçalık tarama (medyan, 11 koşu) | 1,343 ms | **1,229 ms** | %8,5 daha kısa |
+| Stripped release binary | 10,24 MB | **7,54 MB** | %26 daha küçük |
+
+**Yöntem:** Tarama testi 8 klasörde 4.000 boş `.mp3` dosyasıyla; TUI testi aynı
+iki parçalı kütüphaneyle 100×30 PTY'de, terminal imleç-pozisyon sorgusuna cevap
+veren bir harness üzerinden yapıldı. Go tarafı güncel kaynaktan
+`-trimpath -ldflags '-s -w'` ile derlendi.
+
+> **Sınırlar:** Bunlar tek makineli, sentetik ve sıcak önbellekli ölçümlerdir;
+> genel bir "Rust her işte daha hızlı" iddiası değildir. Aktif ses çözme
+> sırasındaki CPU/enerji tüketimi ve büyük gerçek arşivde soğuk disk taraması
+> henüz ölçülmedi.
 
 ## Geliştirme ve doğrulama
 
