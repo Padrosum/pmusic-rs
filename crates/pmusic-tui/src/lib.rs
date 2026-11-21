@@ -5,10 +5,12 @@
 //! Oynatma `pmusic-audio` üzerinden, kalıcılık `pmusic-core` üzerinden.
 
 pub mod app;
+pub mod artwork;
 pub mod blackjack;
 pub mod command;
 pub mod inhibit;
 pub mod keys;
+pub mod probe;
 pub mod render;
 pub mod run;
 pub mod theme;

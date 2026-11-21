@@ -74,6 +74,7 @@ pub fn parse_hex(value: &str) -> Color {
 #[derive(Clone, Debug)]
 pub struct Styles {
     pub header: Style,
+    pub brand: Style,
     pub logo: Style,
     pub header_meta: Style,
     pub panel: Style,
@@ -93,6 +94,8 @@ pub struct Styles {
     pub mascot: Style,
     pub error: Style,
     pub accent: Style,
+    pub bar_fill: Style,
+    pub bar_track: Style,
 }
 
 impl Styles {
@@ -109,6 +112,10 @@ impl Styles {
 
         Self {
             header: Style::default().bg(status).fg(fg),
+            brand: Style::default()
+                .bg(accent)
+                .fg(Color::Rgb(0x18, 0x18, 0x25))
+                .add_modifier(Modifier::BOLD),
             logo: Style::default()
                 .bg(accent)
                 .fg(Color::Rgb(0x18, 0x18, 0x25))
@@ -140,6 +147,8 @@ impl Styles {
                 .fg(Color::Rgb(0xED, 0x87, 0x96))
                 .add_modifier(Modifier::BOLD),
             accent: Style::default().fg(accent),
+            bar_fill: Style::default().fg(accent),
+            bar_track: Style::default().fg(dim),
         }
     }
 }

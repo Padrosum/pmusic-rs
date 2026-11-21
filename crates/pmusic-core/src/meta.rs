@@ -4,14 +4,26 @@
 //! `lofty` kullanır. Okuma başarısız olursa boş `Meta` döner, çünkü çağıran
 //! taraf dosya adına düşer.
 
-use lofty::prelude::{Accessor, TaggedFileExt};
+use lofty::prelude::{Accessor, AudioFile, TaggedFileExt};
 use std::path::Path;
+use std::time::Duration;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Meta {
     pub title: String,
     pub artist: String,
     pub album: String,
+}
+
+/// Tek bir dosyadan okunan künye ve ses özellikleri.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrackInfo {
+    pub meta: Meta,
+    pub duration: Option<Duration>,
+    pub sample_rate: Option<u32>,
+    pub bitrate: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub channels: Option<u8>,
 }
 
 /// Etiketleri okur; herhangi bir hata ya da eksik alan boş dizeye düşer.
@@ -23,8 +35,36 @@ pub fn read(path: impl AsRef<Path>) -> Meta {
 pub fn try_read(path: impl AsRef<Path>) -> Option<Meta> {
     let tagged = lofty::read_from_path(path.as_ref()).ok()?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
+    Some(meta_from_tag(tag))
+}
 
-    Some(Meta {
+/// Künye ve süre/ses bilgisini birlikte okur.
+///
+/// Etiketi olmayan ama çözülebilen dosyalar da `Some` döner; listede süre
+/// göstermek için künye şart değildir. Dosya hiç okunamazsa `None`.
+pub fn probe(path: impl AsRef<Path>) -> Option<TrackInfo> {
+    let tagged = lofty::read_from_path(path.as_ref()).ok()?;
+    let meta = tagged
+        .primary_tag()
+        .or_else(|| tagged.first_tag())
+        .map(meta_from_tag)
+        .unwrap_or_default();
+    let properties = tagged.properties();
+
+    Some(TrackInfo {
+        meta,
+        duration: Some(properties.duration()).filter(|value| !value.is_zero()),
+        sample_rate: properties.sample_rate(),
+        bitrate: properties
+            .audio_bitrate()
+            .or_else(|| properties.overall_bitrate()),
+        bit_depth: properties.bit_depth(),
+        channels: properties.channels(),
+    })
+}
+
+fn meta_from_tag(tag: &lofty::tag::Tag) -> Meta {
+    Meta {
         title: tag
             .title()
             .map(|value| value.into_owned())
@@ -37,7 +77,7 @@ pub fn try_read(path: impl AsRef<Path>) -> Option<Meta> {
             .album()
             .map(|value| value.into_owned())
             .unwrap_or_default(),
-    })
+    }
 }
 
 #[cfg(test)]
@@ -94,5 +134,32 @@ mod tests {
         let path = dir.path().join("sessiz.wav");
         write_silent_wav(&path);
         assert_eq!(read(&path), Meta::default());
+    }
+
+    #[test]
+    fn probe_reports_duration_without_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sessiz.wav");
+        write_silent_wav(&path);
+
+        let info = probe(&path).expect("wav okunmalı");
+        assert_eq!(info.meta, Meta::default());
+        assert!(info.duration.is_some(), "süre okunmalı");
+        assert_eq!(info.sample_rate, Some(8_000));
+    }
+
+    #[test]
+    fn probe_keeps_tags_and_properties_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.wav");
+        write_silent_wav(&path);
+        let mut tag = Tag::new(TagType::RiffInfo);
+        tag.set_artist("Miles Davis".to_string());
+        tag.save_to_path(&path, WriteOptions::default()).unwrap();
+
+        let info = probe(&path).expect("wav okunmalı");
+        assert_eq!(info.meta.artist, "Miles Davis");
+        assert!(info.duration.is_some());
+        assert!(probe(dir.path().join("yok.mp3")).is_none());
     }
 }

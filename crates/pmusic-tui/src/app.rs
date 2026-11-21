@@ -200,6 +200,13 @@ pub struct App {
     pub stats_view: Option<StatsView>,
     pub stats_scroll: usize,
 
+    /// Arka planda toplanan etiket/süre bilgisi.
+    pub probe: crate::probe::ProbeIndex,
+    /// Geniş yerleşimde albüm paneli kapağı.
+    pub artwork: crate::artwork::Artwork,
+    /// Çizimin albüm paneli için önerdiği kapak boyutu.
+    pub art_target: Option<(u16, u16)>,
+
     pub mascot_frame: usize,
     pub should_quit: bool,
     pub theme: Theme,
@@ -323,6 +330,9 @@ impl App {
             store_enabled: EnabledStoreItems::default(),
             stats_view: None,
             stats_scroll: 0,
+            probe: crate::probe::ProbeIndex::default(),
+            artwork: crate::artwork::Artwork::default(),
+            art_target: None,
             mascot_frame: 0,
             should_quit: false,
             styles: Styles::from_theme(&theme),
@@ -380,6 +390,45 @@ impl App {
 
     pub fn selected_track(&self) -> Option<Track> {
         self.current_tracks().get(self.track_idx).cloned()
+    }
+
+    /// Seçili görünümün adı: klasör, playlist ya da arama.
+    pub fn view_title(&self) -> String {
+        if self.search_active {
+            return if self.search_input.is_empty() {
+                "arama".to_string()
+            } else {
+                format!("arama · {}", self.search_input)
+            };
+        }
+        if let Some((name, _)) = self.catalog_view.as_ref() {
+            return name.clone();
+        }
+        self.folders
+            .get(self.folder_idx)
+            .map(|folder| folder.name.clone())
+            .unwrap_or_default()
+    }
+
+    /// Başlık çubuğundaki kırıntı yolu.
+    pub fn breadcrumb(&self) -> String {
+        if self.search_active {
+            return "search".to_string();
+        }
+        if self.catalog_view.is_some() {
+            return format!("playlists / {}", self.view_title());
+        }
+        let title = self.view_title();
+        if title.is_empty() {
+            "library".to_string()
+        } else {
+            format!("library / {title}")
+        }
+    }
+
+    /// Arka plan taramasının bu dosya için bulduğu bilgi.
+    pub fn track_info(&self, path: &Path) -> Option<&pmusic_core::TrackInfo> {
+        self.probe.get(path)
     }
 
     pub fn move_up(&mut self) {
@@ -641,6 +690,8 @@ impl App {
         if self.state() == State::Playing {
             self.mascot_frame = (self.mascot_frame + 1) % MASCOT_PLAYING.len();
         }
+        self.probe.poll();
+        self.artwork.poll();
         if let Some(lua) = self.lua_engine.as_mut()
             && let Some(message) = lua.pop_notification()
         {
@@ -744,6 +795,27 @@ impl App {
             && Instant::now() > notification.until
         {
             self.notification = None;
+        }
+
+        // Görünür listedeki ve çalan parçanın künyesi arka planda toplanır.
+        let mut paths: Vec<PathBuf> = self
+            .current_tracks()
+            .iter()
+            .map(|track| track.path.clone())
+            .collect();
+        if let Some(track) = self.now_playing.as_ref() {
+            paths.push(track.path.clone());
+        }
+        self.probe.ensure(paths.iter());
+
+        // Geniş yerleşim kapak istediyse yalnız o boyutu hazırla.
+        let art_task = self.art_target.and_then(|(width, height)| {
+            self.now_playing
+                .as_ref()
+                .map(|track| (track.path.clone(), width, height))
+        });
+        if let Some((path, width, height)) = art_task {
+            self.artwork.request(&path, width, height);
         }
 
         let finished = self
@@ -1254,6 +1326,8 @@ impl App {
     // ---- Kütüphane ----
 
     pub fn rescan(&mut self) {
+        self.probe.clear();
+        self.artwork.clear();
         match library::scan(&self.root_dir) {
             Ok(root) => {
                 self.folders = library::flat_folders(&root).into_iter().cloned().collect();
@@ -1407,6 +1481,17 @@ impl App {
             State::Playing => MASCOT_PLAYING[self.mascot_frame],
             State::Paused => MASCOT_PAUSED,
             State::Stopped => MASCOT_STOPPED,
+        }
+    }
+
+    /// Tek satırlık maskot; dar yerleşimde üç satırlık çizimi kullanmadan
+    /// aynı canlılığı korur.
+    pub fn mascot_line(&self) -> &'static str {
+        const PLAYING: [&str; 4] = ["(^.^)♪", "(^o^)♫", "(>.~)♪", "(^-^)♫"];
+        match self.state() {
+            State::Playing => PLAYING[self.mascot_frame % PLAYING.len()],
+            State::Paused => "(-_-)♩",
+            State::Stopped => "(z.z)…",
         }
     }
 
@@ -1815,6 +1900,48 @@ mod tests {
         let dir = library_dir();
         let app = App::new_offline(dir.path()).unwrap();
         (dir, app)
+    }
+
+    fn write_silent_wav(path: &std::path::Path) {
+        let sample_rate = 8_000u32;
+        let samples = 16u32;
+        let data_len = samples * 2;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&sample_rate.to_le_bytes());
+        bytes.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        bytes.resize(bytes.len() + data_len as usize, 0);
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn tick_probes_visible_tracks_in_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Jazz/sessiz.wav");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_silent_wav(&path);
+
+        let mut app = App::new_offline(dir.path()).unwrap();
+        for _ in 0..200 {
+            app.tick();
+            if app.track_info(&path).is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let info = app
+            .track_info(&path)
+            .expect("arka plan taraması süreyi bulmalı");
+        assert!(info.duration.is_some());
     }
 
     #[test]

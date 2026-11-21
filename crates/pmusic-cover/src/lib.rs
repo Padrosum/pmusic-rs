@@ -66,16 +66,21 @@ pub fn resolve(
     album: &str,
     cache_dir: Option<&Path>,
 ) -> Result<Art, CoverError> {
-    if let Ok(art) = embedded(track_path) {
-        return Ok(art);
-    }
-    if let Ok(art) = folder_file(track_path) {
+    if let Ok(art) = resolve_local(track_path) {
         return Ok(art);
     }
     let cache = cache_dir
         .map(Path::to_path_buf)
         .unwrap_or_else(default_cache_dir);
     online(artist, album, &cache)
+}
+
+/// Yalnız gömülü ve klasör kapağına bakar; ağa çıkmaz.
+///
+/// Arka planda kapak hazırlayan çağıranlar bunu kullanır: kullanıcı istemeden
+/// iTunes'a istek gitmez.
+pub fn resolve_local(track_path: &Path) -> Result<Art, CoverError> {
+    embedded(track_path).or_else(|_| folder_file(track_path))
 }
 
 fn embedded(track_path: &Path) -> Result<Art, CoverError> {
@@ -266,6 +271,17 @@ mod tests {
         std::fs::write(&cover, b"image bytes").unwrap();
         let art = resolve(&track, "", "", None).unwrap();
         assert_eq!(art.path, cover);
+        assert_eq!(art.source, Source::Folder);
+    }
+
+    #[test]
+    fn local_resolution_uses_folder_art_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let track = dir.path().join("song.mp3");
+        std::fs::write(&track, b"not audio").unwrap();
+        assert!(matches!(resolve_local(&track), Err(CoverError::NotFound)));
+        std::fs::write(dir.path().join("cover.png"), b"image bytes").unwrap();
+        let art = resolve_local(&track).unwrap();
         assert_eq!(art.source, Source::Folder);
     }
 

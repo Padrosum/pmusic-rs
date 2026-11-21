@@ -140,3 +140,6 @@ delik sayısı / 100'dür.
 - 15 Kasım 2026 · Parite skoru (davranış derinliği) **87,7/100**; hesap ve
   alan ağırlıkları `PARITY-SCORE.md` içinde. YouTube arama/indirme arka plan
   worker + iptal; `:stats` özet/top-track overlay'i eklendi.
+- 21 Kasım 2026 · Arayüz yenilendi: yuvarlak paneller, tek blok oynatma alanı,
+  arka planda okunan sanatçı/süre kolonları, 110+ kolonda albüm/kapak paneli ve
+  bağlama duyarlı kısayol satırı. Parite maddeleri değişmedi (100/100).

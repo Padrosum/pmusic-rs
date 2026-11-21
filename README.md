@@ -18,7 +18,8 @@ GenLang mağazası ve kapak araması isteğe bağlıdır.
 
 ## Özellikler
 
-- İki panelli TUI: solda klasörler ve katalog listeleri, sağda parçalar
+- Uyarlanabilir TUI: solda klasörler ve katalog listeleri, sağda parçalar;
+  geniş terminalde albüm/kapak paneli, listede sanatçı ve süre kolonları
 - MP3, FLAC ve WAV oynatma; duraklatma, sarma, ses, tekrar ve otomatik geçiş
 - Kalıcı kuyruk ve dinleme istatistikleri
 - Yerel arama; isteğe bağlı GenLang playlist/tür overlay'i
@@ -102,6 +103,18 @@ pmusic catalog /yol/Müzik [--force]
 Fareyle satıra tıklayarak seçebilir, seçili satıra tekrar tıklayarak
 çalabilirsin.
 
+## Arayüz
+
+Yerleşim terminal boyutuna uyar: 110 kolon ve üzerinde sağda albüm paneli
+açılır; dar terminallerde yalnız iki panel ve tek satırlık oynatma kutusu kalır.
+Liste satırlarındaki numara, sanatçı ve süre kolonları sığdıkça görünür.
+
+Etiketler ve süreler ilk kareyi bekletmeden, görünür liste için arka planda
+okunur; hazır olana kadar satırlar yalnız dosya adıyla çizilir. Albüm paneli
+kapağı `chafa` varsa gömülü/klasör görselinden hazırlanır, yoksa albüm baş
+harfleriyle sade bir yer tutucu gösterilir. Kapak hiçbir zaman ağdan indirilmez;
+iTunes araması yalnız `c` ile açılan kapak görünümünde yapılır.
+
 ## Komutlar
 
 Komut adlarını `:help` ile gör; `:help play` tek komutun ayrıntısını açar.
@@ -122,7 +135,7 @@ Komut satırında `Tab` tamamlama, `↑` / `↓` kalıcı geçmiş içindir.
 
 - **`yt-dlp`**: YouTube arama/çözümleme/indirme. Yoksa yerel oynatma etkilenmez.
 - **`genlang`**: `library.gl` playlist/tür dönüşümü. Yoksa katalogsuz devam eder.
-- **`chafa`**: `:art` ASCII kapak görünümü.
+- **`chafa`**: `:art` ASCII kapak görünümü ve geniş yerleşimdeki albüm paneli.
 - **İnternet**: sadece YouTube, iTunes kapak araması veya açıkça çağrılan
   `pmusic sync` mağaza eşitlemesi için kullanılır.
 
@@ -154,7 +167,9 @@ Aynı makinede, aynı fixture'larla Go ve Rust sürümleri karşılaştırıldı
 **Yöntem:** Tarama testi 8 klasörde 4.000 boş `.mp3` dosyasıyla; TUI testi aynı
 iki parçalı kütüphaneyle 100×30 PTY'de, terminal imleç-pozisyon sorgusuna cevap
 veren bir harness üzerinden yapıldı. Go tarafı güncel kaynaktan
-`-trimpath -ldflags '-s -w'` ile derlendi.
+`-trimpath -ldflags '-s -w'` ile derlendi. Ölçümler etiket/süre kolonları ve
+albüm paneli eklenmeden önce alındı; bu bilgiler ilk kareden sonra arka planda
+toplandığı için ilk kare süresini beklemez.
 
 > **Sınırlar:** Bunlar tek makineli, sentetik ve sıcak önbellekli ölçümlerdir;
 > genel bir "Rust her işte daha hızlı" iddiası değildir. Aktif ses çözme

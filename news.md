@@ -1,5 +1,24 @@
 # Değişiklik günlüğü
 
+## 2026-11-21 — Arayüz yenilemesi
+
+- Paneller yuvarlak kenarlıklı; başlık ve sayaçlar üst kenarda hizalı, aktif
+  panel accent çerçeveyle belirgin. Seçim vurgusu tüm satırı kaplıyor.
+- Oynatma alanı tek blok oldu: durum, parça/sanatçı, albüm, ilerleme çubuğu,
+  ses ve tekrar aynı kutuda.
+- Parça listesine sanatçı ve süre kolonları eklendi. Etiketler ve süreler ilk
+  kareyi bekletmeden arka planda okunur (`pmusic-core::meta::probe`).
+- 110 kolon ve üzerinde albüm paneli açılıyor: `chafa` varsa kapak, yoksa
+  albüm baş harfleriyle yer tutucu. Panel için kapak hiçbir zaman ağdan
+  indirilmez; yalnız gömülü/klasör görseli kullanılır.
+- Alt satır ipuçları odaklanan panele ve açık overlay'e göre değişiyor; dar
+  terminalde kısalıyor. Küçük terminallerde oynatma kutusu tek satıra iniyor.
+- Maskot parça listesinin üzerinden çıktı; geniş yerleşimde albüm panelinin
+  altında, dar yerleşimde oynatma kutusunda tek satır olarak yaşıyor.
+- Tüm overlay'ler aynı yuvarlak panel diline taşındı; boş listeler için
+  yönlendirici metinler eklendi.
+- Yeni bağımlılık: `unicode-width` (genişlik duyarlı kısaltma ve hizalama).
+
 ## 2026-11-15 — README performans bulguları ve görseller
 
 - README'ye Go/Rust ölçüm tablosu, yöntem ve sınırlar notu eklendi; CI, lisans

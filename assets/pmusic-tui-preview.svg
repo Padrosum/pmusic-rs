@@ -1,59 +1,93 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
   <title id="title">pmusic-rs terminal interface preview</title>
-  <desc id="desc">Illustrative Ratatui layout with library folders, tracks, player controls, progress, and keyboard hints.</desc>
+  <desc id="desc">Adaptive Ratatui layout: collections, a track table with artist and duration columns, an album panel with cover placeholder, a now-playing block with progress bar, and contextual key hints.</desc>
   <defs>
     <linearGradient id="screen" x2="0" y2="1"><stop stop-color="#1e2030"/><stop offset="1" stop-color="#181825"/></linearGradient>
     <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#08080f" flood-opacity=".45"/></filter>
+    <linearGradient id="bar" x2="1" y2="0"><stop stop-color="#8aadf4"/><stop offset="1" stop-color="#c6a0f6"/></linearGradient>
   </defs>
   <rect width="1200" height="760" rx="24" fill="#11111b"/>
   <rect x="32" y="28" width="1136" height="704" rx="18" fill="url(#screen)" stroke="#363a4f" stroke-width="2" filter="url(#shadow)"/>
-  <rect x="33" y="29" width="1134" height="54" rx="17" fill="#1e2030"/>
-  <rect x="50" y="40" width="152" height="34" rx="8" fill="#8aadf4"/>
-  <text x="70" y="64" fill="#181825" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="20" font-weight="800">♪ PMUSIC</text>
-  <text x="225" y="64" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700">LIBRARY</text>
-  <text x="330" y="64" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">4 folders · 38 tracks</text>
-  <g transform="translate(1010 44)" fill="#a6da95">
-    <rect x="0" y="17" width="5" height="13" rx="2"/><rect x="10" y="7" width="5" height="23" rx="2"/><rect x="20" y="0" width="5" height="30" rx="2"/><rect x="30" y="11" width="5" height="19" rx="2"/><rect x="40" y="4" width="5" height="26" rx="2"/>
-  </g>
-  <text x="1075" y="64" fill="#a6da95" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700">READY</text>
 
-  <rect x="50" y="104" width="350" height="478" rx="14" fill="#24273a" stroke="#8aadf4" stroke-width="2"/>
-  <text x="72" y="139" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700">COLLECTIONS</text>
-  <text x="350" y="139" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">04</text>
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16">
-    <text x="74" y="187" fill="#cad3f5">  Classic Rock</text>
-    <text x="74" y="229" fill="#cad3f5">  Electronic</text>
-    <rect x="62" y="244" width="326" height="38" rx="7" fill="#363a4f"/>
-    <text x="76" y="269" fill="#f4dbd6" font-weight="700">› Jazz</text>
-    <text x="74" y="311" fill="#cad3f5">  Lo-fi</text>
-    <text x="74" y="368" fill="#a6da95">♫ Evening set</text>
-    <text x="74" y="410" fill="#a6da95">♫ Favorites</text>
-  </g>
-  <text x="72" y="551" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Folders and playlists stay local.</text>
+  <rect x="50" y="40" width="150" height="34" rx="8" fill="#8aadf4"/>
+  <text x="68" y="64" fill="#181825" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19" font-weight="800">♪ pmusic</text>
+  <text x="222" y="64" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="700">library</text>
+  <text x="310" y="64" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16">/ Jazz</text>
+  <text x="1120" y="64" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">2 collections · 7 tracks</text>
 
-  <rect x="420" y="104" width="730" height="478" rx="14" fill="#24273a" stroke="#494d64" stroke-width="2"/>
-  <text x="444" y="139" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700">TRACKS · JAZZ</text>
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">
-    <text x="450" y="184" fill="#5b6078">  1.</text><text x="494" y="184" fill="#cad3f5">Autumn Leaves</text>
-    <text x="450" y="224" fill="#5b6078">  2.</text><text x="494" y="224" fill="#cad3f5">Blue in Green</text>
-    <rect x="438" y="240" width="690" height="38" rx="7" fill="#363a4f"/>
-    <text x="454" y="265" fill="#a6da95" font-weight="700">▶  3. So What</text>
-    <text x="450" y="305" fill="#5b6078">  4.</text><text x="494" y="305" fill="#cad3f5">Take Five</text>
-    <text x="450" y="345" fill="#5b6078">  5.</text><text x="494" y="345" fill="#cad3f5">Freddie Freeloader</text>
-  </g>
-  <g transform="translate(1045 154)" fill="none" stroke="#8aadf4" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M5 24 Q32 -3 59 24 Q32 52 5 24Z"/><circle cx="32" cy="24" r="10" fill="#363a4f"/><circle cx="32" cy="24" r="3" fill="#8aadf4"/>
-  </g>
-  <text x="1040" y="225" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">♪  ♪</text>
+  <rect x="50" y="104" width="330" height="470" rx="14" fill="#24273a" stroke="#8aadf4" stroke-width="2"/>
+  <text x="74" y="138" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="2">COLLECTIONS</text>
+  <text x="350" y="138" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">02</text>
 
-  <rect x="50" y="600" width="1100" height="46" rx="10" fill="#1e2030"/>
-  <text x="72" y="629" fill="#a6da95" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="700">▶</text>
-  <text x="100" y="629" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">Miles Davis — So What</text>
-  <text x="1060" y="629" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">2:14 / 9:22   90%</text>
-  <text x="72" y="677" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">2:14</text>
-  <rect x="130" y="668" width="840" height="7" rx="4" fill="#363a4f"/>
-  <rect x="130" y="668" width="228" height="7" rx="4" fill="#8aadf4"/>
-  <circle cx="358" cy="671.5" r="7" fill="#8aadf4"/>
-  <text x="990" y="677" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">9:22</text>
-  <text x="72" y="715" fill="#c6a0f6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">j/k move   h/l panel   enter play   space pause   n/p skip   : command   ? help   q quit</text>
+  <rect x="62" y="156" width="306" height="36" rx="7" fill="#363a4f"/>
+  <text x="76" y="182" fill="#f4dbd6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" font-weight="700">› Jazz</text>
+  <text x="350" y="182" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">5</text>
+  <text x="76" y="224" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">  Rock</text>
+  <text x="350" y="224" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">2</text>
+  <text x="76" y="266" fill="#c6a0f6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">♫ Late night</text>
+  <text x="76" y="308" fill="#c6a0f6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">♫ Focus</text>
+  <text x="76" y="350" fill="#c6a0f6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">♫ Sunday</text>
+  <text x="74" y="530" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">Yerel klasörler ve playlist'ler.</text>
+  <rect x="404" y="104" width="452" height="470" rx="14" fill="#24273a" stroke="#494d64" stroke-width="2"/>
+  <text x="428" y="138" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="2">TRACKS · JAZZ</text>
+  <text x="838" y="138" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">5</text>
+
+  <text x="434" y="178" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">1</text>
+  <text x="452" y="178" fill="#a6da95" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">▶</text>
+  <text x="474" y="178" fill="#a6da95" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5" font-weight="700">So What</text>
+  <text x="662" y="178" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Miles Davis</text>
+  <text x="838" y="178" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">9:05</text>
+  <text x="434" y="226" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">2</text>
+  <text x="452" y="226" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14"> </text>
+  <text x="474" y="226" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5">Blue in Green</text>
+  <text x="662" y="226" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Miles Davis</text>
+  <text x="838" y="226" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">9:47</text>
+  <rect x="414" y="252" width="432" height="34" rx="7" fill="#363a4f"/>
+  <text x="434" y="274" text-anchor="end" fill="#f4dbd6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">3</text>
+  <text x="452" y="274" fill="#f4dbd6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14"> </text>
+  <text x="474" y="274" fill="#f4dbd6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5" font-weight="700">Flamenco Sketches</text>
+  <text x="662" y="274" fill="#f4dbd6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Miles Davis</text>
+  <text x="838" y="274" text-anchor="end" fill="#f4dbd6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">5:37</text>
+  <text x="434" y="322" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">4</text>
+  <text x="452" y="322" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14"> </text>
+  <text x="474" y="322" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5">Freddie Freeloader</text>
+  <text x="662" y="322" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Miles Davis</text>
+  <text x="838" y="322" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">11:33</text>
+  <text x="434" y="370" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">5</text>
+  <text x="452" y="370" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14"> </text>
+  <text x="474" y="370" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5">All Blues</text>
+  <text x="662" y="370" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Miles Davis</text>
+  <text x="838" y="370" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">11:41</text>
+  <text x="434" y="418" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">6</text>
+  <text x="452" y="418" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14"> </text>
+  <text x="474" y="418" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5">'Round Midnight</text>
+  <text x="662" y="418" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">T. Monk</text>
+  <text x="838" y="418" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">6:37</text>
+  <rect x="880" y="104" width="270" height="470" rx="14" fill="#24273a" stroke="#494d64" stroke-width="2"/>
+  <text x="904" y="138" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="2">ALBUM</text>
+  <text x="1126" y="138" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">FLAC · 44.1 kHz</text>
+  <rect x="923" y="176" width="184" height="112" rx="10" fill="none" stroke="#494d64" stroke-width="2"/>
+  <text x="1015" y="238" text-anchor="middle" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="26" font-weight="800">KB</text>
+  <text x="1015" y="266" text-anchor="middle" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">kapak yok</text>
+  <text x="904" y="344" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="700">Kind of Blue</text>
+  <text x="904" y="374" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">Miles Davis</text>
+  <text x="904" y="402" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">FLAC · 44.1 kHz · 16-bit</text>
+  <text x="1090" y="470" text-anchor="middle" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">/\_/\</text>
+  <text x="1090" y="488" text-anchor="middle" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">(^.^)</text>
+  <text x="1090" y="506" text-anchor="middle" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">&gt;♫ &lt;</text>
+
+  <rect x="50" y="590" width="1100" height="96" rx="12" fill="#24273a" stroke="#363a4f" stroke-width="2"/>
+  <text x="74" y="614" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" letter-spacing="2">NOW PLAYING</text>
+  <text x="1126" y="614" text-anchor="end" fill="#a6da95" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">çalıyor</text>
+  <text x="74" y="644" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15"><tspan fill="#a6da95" font-weight="700">▶  So What</tspan><tspan fill="#b8c0e0"> — Miles Davis</tspan></text>
+  <text x="1126" y="644" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Kind of Blue</text>
+  <text x="74" y="676" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">2:14</text>
+  <rect x="126" y="666" width="790" height="7" rx="4" fill="#363a4f"/>
+  <rect x="126" y="666" width="236" height="7" rx="4" fill="url(#bar)"/>
+  <circle cx="362" cy="669.5" r="6" fill="#8aadf4"/>
+  <text x="936" y="676" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">9:05</text>
+  <text x="1126" y="676" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">↺  80%   (^.^)♪</text>
+
+  <text x="72" y="716" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5"><tspan fill="#c6a0f6">j/k</tspan><tspan fill="#5b6078"> gez · </tspan><tspan fill="#c6a0f6">h/l</tspan><tspan fill="#5b6078"> panel · </tspan><tspan fill="#c6a0f6">enter</tspan><tspan fill="#5b6078"> çal · </tspan><tspan fill="#c6a0f6">boşluk</tspan><tspan fill="#5b6078"> duraklat · </tspan><tspan fill="#c6a0f6">a</tspan><tspan fill="#5b6078"> kuyruk · </tspan><tspan fill="#c6a0f6">/</tspan><tspan fill="#5b6078"> ara · </tspan><tspan fill="#c6a0f6">:</tspan><tspan fill="#5b6078"> komut · </tspan><tspan fill="#c6a0f6">?</tspan><tspan fill="#5b6078"> yardım</tspan></text>
+  <text x="1128" y="716" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">vol 80%</text>
 </svg>
