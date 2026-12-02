@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use crate::wake::Waker;
+
 const CACHE_LIMIT: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -25,6 +27,7 @@ pub struct Artwork {
     pending: HashMap<Key, ()>,
     tx: Sender<Job>,
     rx: Receiver<Job>,
+    waker: Waker,
 }
 
 impl Default for Artwork {
@@ -35,12 +38,18 @@ impl Default for Artwork {
             pending: HashMap::new(),
             tx,
             rx,
+            waker: Waker::default(),
         }
     }
 }
 
 impl Artwork {
     /// Görsel henüz hazır değilse arka planda hazırlar; hazırsa hiçbir şey yapmaz.
+    /// İş bitince olay döngüsünü uyandıracak tutamaç.
+    pub fn set_waker(&mut self, waker: Waker) {
+        self.waker = waker;
+    }
+
     pub fn request(&mut self, path: &Path, width: u16, height: u16) {
         if width < 6 || height < 3 {
             return;
@@ -62,6 +71,7 @@ impl Artwork {
         self.pending.insert(key.clone(), ());
 
         let tx = self.tx.clone();
+        let waker = self.waker.clone();
         let spawned = std::thread::Builder::new()
             .name("pmusic-art".into())
             .spawn(move || {
@@ -69,6 +79,7 @@ impl Artwork {
                     .and_then(|art| pmusic_cover::render(&art, key.width, key.height))
                     .map_err(|err| err.to_string());
                 let _ = tx.send((key, result));
+                waker.wake();
             });
         if spawned.is_err() {
             self.pending.clear();

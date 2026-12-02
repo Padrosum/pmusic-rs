@@ -26,10 +26,46 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::{self, History, Outcome};
 use crate::theme::{Styles, Theme};
+use crate::wake::Waker;
 
 const NOTIFY_TTL: Duration = Duration::from_secs(5);
-const IDLE_TICK: Duration = Duration::from_secs(1);
-const PLAYING_TICK: Duration = Duration::from_millis(250);
+/// Süresi bilinmeyen parçada bitişi yoklama aralığı.
+const UNKNOWN_LENGTH_POLL: Duration = Duration::from_millis(250);
+/// Parçanın son saniyesinde bitişi yoklama aralığı; sıradaki parçaya geçişte
+/// duyulabilir boşluk kalmasın.
+const TRACK_END_POLL: Duration = Duration::from_millis(40);
+/// Kütüphane değişikliği bu kadar sessiz kalınca yeniden taranır; indirme ya
+/// da kopyalama gibi art arda gelen olaylar tek taramada birleşir.
+const RESCAN_DEBOUNCE: Duration = Duration::from_millis(300);
+
+/// Kütüphaneyi gerçekten değiştiren dosya sistemi olayı mı?
+///
+/// Dosya açma/okuma (`Access`) olayları sayılmaz: künye okumak ve çalmak da
+/// dosya açar; bunları değişiklik saymak sonsuz yeniden tarama döngüsü kurar.
+fn is_library_change(event: &FsEvent) -> bool {
+    !matches!(event.kind, notify::EventKind::Access(_))
+}
+
+/// Görünür parça listesi. `App` alanlarını ayrı ayrı ödünç alır; böylece liste
+/// okunurken künye indeksi değiştirilebilir.
+fn visible_tracks<'a>(
+    search_input: &str,
+    search_results: &'a [Track],
+    catalog_view: Option<&'a (String, Vec<Track>)>,
+    folders: &'a [Folder],
+    folder_idx: usize,
+) -> &'a [Track] {
+    if !search_input.is_empty() {
+        return search_results;
+    }
+    if let Some((_, tracks)) = catalog_view {
+        return tracks;
+    }
+    folders
+        .get(folder_idx)
+        .map(|folder| folder.tracks.as_slice())
+        .unwrap_or(&[])
+}
 
 fn longest_common_prefix(values: &[String]) -> String {
     let Some(first) = values.first() else {
@@ -208,6 +244,13 @@ pub struct App {
     pub art_target: Option<(u16, u16)>,
 
     pub mascot_frame: usize,
+    /// Maskot karesinin son ilerlediği oynatma saniyesi.
+    mascot_second: Option<u64>,
+    /// Künyesi tamamen kuyruğa alınmış görünür liste (adres, uzunluk);
+    /// liste değişmedikçe her olayda yeniden taranmaz.
+    meta_view_key: Option<(usize, usize)>,
+    /// Arka plan işlerinin olay döngüsünü uyandırdığı tutamaç.
+    waker: Waker,
     pub should_quit: bool,
     pub theme: Theme,
     pub styles: Styles,
@@ -215,6 +258,8 @@ pub struct App {
     notification: Option<Notification>,
     watcher: Option<notify::RecommendedWatcher>,
     watch_rx: Option<Receiver<Result<FsEvent, notify::Error>>>,
+    /// Bekleyen yeniden taramanın zamanı (debounce).
+    rescan_at: Option<Instant>,
     inhibitor: crate::inhibit::Inhibitor,
     /// Kuyruk kalıcılığı hedefi; `None` ise diske dokunulmaz (testler).
     queue_path: Option<PathBuf>,
@@ -268,7 +313,7 @@ impl App {
         let theme = Theme::default();
         let (online_tx, online_rx) = mpsc::channel();
 
-        let app = Self {
+        let mut app = Self {
             root_dir,
             root,
             folders,
@@ -334,16 +379,27 @@ impl App {
             artwork: crate::artwork::Artwork::default(),
             art_target: None,
             mascot_frame: 0,
+            mascot_second: None,
+            meta_view_key: None,
+            waker: Waker::default(),
             should_quit: false,
             styles: Styles::from_theme(&theme),
             theme,
             notification: None,
             watcher: None,
             watch_rx: None,
+            rescan_at: None,
             inhibitor: crate::inhibit::Inhibitor::new(),
             queue_path: None,
         };
+        app.probe.set_waker(app.waker.clone());
+        app.artwork.set_waker(app.waker.clone());
         Ok(app)
+    }
+
+    /// Olay döngüsünün kanalını takmak için arka plan işlerinin tutamacı.
+    pub fn waker(&self) -> &Waker {
+        &self.waker
     }
 
     /// Kuyruk kalıcılığını açar (gerçek kullanım) veya kapatır (test).
@@ -376,16 +432,13 @@ impl App {
 
     /// Geçerli parça listesi: arama açıkken sonuçlar, değilse seçili klasör.
     pub fn current_tracks(&self) -> &[Track] {
-        if !self.search_input.is_empty() {
-            return &self.search_results;
-        }
-        if let Some((_, tracks)) = self.catalog_view.as_ref() {
-            return tracks;
-        }
-        self.folders
-            .get(self.folder_idx)
-            .map(|folder| folder.tracks.as_slice())
-            .unwrap_or(&[])
+        visible_tracks(
+            &self.search_input,
+            &self.search_results,
+            self.catalog_view.as_ref(),
+            &self.folders,
+            self.folder_idx,
+        )
     }
 
     pub fn selected_track(&self) -> Option<Track> {
@@ -488,6 +541,7 @@ impl App {
                 .and_then(|catalog| catalog.playlist(&name))
                 .cloned()
         {
+            self.meta_view_key = None;
             self.catalog_view = Some((playlist.name, playlist.tracks));
         }
         self.track_idx = 0;
@@ -687,8 +741,18 @@ impl App {
 
     /// Her tikte çağrılır: animasyon, bildirim süresi, parça bitişi.
     pub fn tick(&mut self) {
+        // Maskot oynatma saniyesiyle ilerler: ekran saniyede bir kez değişir,
+        // ayrı bir animasyon uyanması gerekmez.
         if self.state() == State::Playing {
-            self.mascot_frame = (self.mascot_frame + 1) % MASCOT_PLAYING.len();
+            let second = self.progress().1.as_secs();
+            if self.mascot_second != Some(second) {
+                if self.mascot_second.is_some() {
+                    self.mascot_frame = (self.mascot_frame + 1) % MASCOT_PLAYING.len();
+                }
+                self.mascot_second = Some(second);
+            }
+        } else {
+            self.mascot_second = None;
         }
         self.probe.poll();
         self.artwork.poll();
@@ -741,7 +805,7 @@ impl App {
         if let Some(receiver) = self.watch_rx.as_ref() {
             loop {
                 match receiver.try_recv() {
-                    Ok(Ok(_)) => changed = true,
+                    Ok(Ok(event)) => changed |= is_library_change(&event),
                     Ok(Err(err)) => watch_errors.push(err.to_string()),
                     Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
                 }
@@ -751,6 +815,10 @@ impl App {
             self.notify(format!("library watcher: {error}"));
         }
         if changed {
+            self.rescan_at = Some(Instant::now() + RESCAN_DEBOUNCE);
+        }
+        if self.rescan_at.is_some_and(|at| Instant::now() >= at) {
+            self.rescan_at = None;
             self.rescan();
         }
         let state = self.state();
@@ -798,15 +866,23 @@ impl App {
         }
 
         // Görünür listedeki ve çalan parçanın künyesi arka planda toplanır.
-        let mut paths: Vec<PathBuf> = self
-            .current_tracks()
-            .iter()
-            .map(|track| track.path.clone())
-            .collect();
-        if let Some(track) = self.now_playing.as_ref() {
-            paths.push(track.path.clone());
+        // Liste değişmedikçe yeniden taranmaz: büyük klasörlerde her tuşta
+        // tüm yolları kopyalayıp karıştırmak düşük donanımda hissedilir.
+        let tracks = visible_tracks(
+            &self.search_input,
+            &self.search_results,
+            self.catalog_view.as_ref(),
+            &self.folders,
+            self.folder_idx,
+        );
+        let view_key = (tracks.as_ptr() as usize, tracks.len());
+        if self.meta_view_key != Some(view_key) {
+            let covered = self.probe.ensure(tracks.iter().map(|track| &track.path));
+            self.meta_view_key = covered.then_some(view_key);
         }
-        self.probe.ensure(paths.iter());
+        if let Some(track) = self.now_playing.as_ref() {
+            self.probe.ensure(std::iter::once(&track.path));
+        }
 
         // Geniş yerleşim kapak istediyse yalnız o boyutu hazırla.
         let art_task = self.art_target.and_then(|(width, height)| {
@@ -825,6 +901,12 @@ impl App {
             .unwrap_or(false);
         if finished {
             self.on_track_finished();
+        }
+
+        // Boşta kalan ses cihazını kapat; açık akış hiçbir şey çalmasa da ses
+        // sunucusunu saniyede yüzlerce kez uyandırır.
+        if let Some(player) = self.player.as_mut() {
+            player.release_idle_device(Instant::now());
         }
     }
 
@@ -852,12 +934,38 @@ impl App {
         }
     }
 
-    pub fn tick_interval(&self) -> Duration {
-        if self.state() == State::Playing || self.online_busy {
-            PLAYING_TICK
-        } else {
-            IDLE_TICK
+    /// Bir sonraki zamanlı uyanma: ekranda görünen saniye değişimi, parça
+    /// sonu, bildirim süresi ya da boştaki cihazın kapanışı. Hiçbiri yoksa
+    /// `None`; döngü yalnız olay gelince uyanır.
+    pub fn next_wake(&self, now: Instant) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        let mut consider = |at: Instant| {
+            next = Some(next.map_or(at, |current| current.min(at)));
+        };
+        if let Some(notification) = &self.notification {
+            consider(notification.until);
         }
+        if let Some(at) = self.player.as_ref().and_then(Player::idle_release_at) {
+            consider(at);
+        }
+        if let Some(at) = self.rescan_at {
+            consider(at);
+        }
+        if self.state() == State::Playing {
+            let (_, elapsed, total) = self.progress();
+            let to_next_second = Duration::from_secs(1)
+                .saturating_sub(Duration::from_nanos(u64::from(elapsed.subsec_nanos())))
+                + Duration::from_millis(5);
+            let wait = if total.is_zero() {
+                UNKNOWN_LENGTH_POLL
+            } else if total.saturating_sub(elapsed) <= Duration::from_secs(1) {
+                TRACK_END_POLL
+            } else {
+                to_next_second
+            };
+            consider(now + wait);
+        }
+        next
     }
 
     pub fn notification(&self) -> Option<&str> {
@@ -981,6 +1089,7 @@ impl App {
         let query = classified.1;
         let kind = classified.0;
         let binary = self.online_binary.clone();
+        let waker = self.waker.clone();
         std::thread::spawn(move || {
             let provider = YouTube { binary };
             let result = match kind {
@@ -991,6 +1100,7 @@ impl App {
             }
             .map_err(|err| err.to_string());
             let _ = sender.send(OnlineJobResult::Search { generation, result });
+            waker.wake();
         });
     }
 
@@ -1024,6 +1134,7 @@ impl App {
         self.online_busy = true;
         self.online_state = format!("downloading: {title} (esc cancels)");
         let sender = self.online_tx.clone();
+        let waker = self.waker.clone();
         std::thread::spawn(move || {
             let result = downloader
                 .download_with_cancel(&root, folder.as_deref(), &url, cancel)
@@ -1033,6 +1144,7 @@ impl App {
                 title,
                 result,
             });
+            waker.wake();
         });
     }
 
@@ -1192,6 +1304,7 @@ impl App {
         }
         self.search_query = query;
         let needle = self.search_input.to_lowercase();
+        self.meta_view_key = None;
         self.search_results =
             self.folders
                 .iter()
@@ -1327,6 +1440,7 @@ impl App {
 
     pub fn rescan(&mut self) {
         self.probe.clear();
+        self.meta_view_key = None;
         self.artwork.clear();
         match library::scan(&self.root_dir) {
             Ok(root) => {
@@ -1365,8 +1479,13 @@ impl App {
 
     fn start_watcher(&mut self) {
         let (sender, receiver) = mpsc::channel();
-        let watcher = notify::recommended_watcher(move |event| {
+        let waker = self.waker.clone();
+        let watcher = notify::recommended_watcher(move |event: Result<FsEvent, notify::Error>| {
+            if event.as_ref().is_ok_and(|event| !is_library_change(event)) {
+                return;
+            }
             let _ = sender.send(event);
+            waker.wake();
         });
         match watcher {
             Ok(mut watcher) => match watcher.watch(&self.root_dir, RecursiveMode::Recursive) {
@@ -1400,6 +1519,7 @@ impl App {
             .and_then(|catalog| catalog.playlist(name))
             .cloned()
             .ok_or_else(|| format!("playlist not found: {name}"))?;
+        self.meta_view_key = None;
         self.catalog_view = Some((playlist.name.clone(), playlist.tracks));
         if let Some(index) = self
             .playlist_names()
@@ -1439,6 +1559,7 @@ impl App {
         else {
             return Err(format!("type not found: {name}"));
         };
+        self.meta_view_key = None;
         self.catalog_view = Some((type_name.clone(), tracks));
         self.track_idx = 0;
         self.focus_tracks();
@@ -1451,6 +1572,7 @@ impl App {
     }
 
     pub fn clear_catalog_view(&mut self) {
+        self.meta_view_key = None;
         self.catalog_view = None;
         self.clamp_selection();
     }
@@ -2177,9 +2299,54 @@ mod tests {
     }
 
     #[test]
-    fn tick_interval_depends_on_playback() {
-        let (_dir, app) = app();
-        assert_eq!(app.tick_interval(), IDLE_TICK);
+    fn idle_app_has_no_timed_wakeups() {
+        let (_dir, mut app) = app();
+        let now = Instant::now();
+        assert_eq!(app.next_wake(now), None, "boşta zamanlı uyanma olmamalı");
+        app.notify("merhaba");
+        let wake = app
+            .next_wake(now)
+            .expect("bildirim süresi dolunca uyanmalı");
+        assert!(wake > now && wake <= now + NOTIFY_TTL + Duration::from_secs(1));
+    }
+
+    #[test]
+    fn file_reads_are_not_library_changes() {
+        use notify::event::{AccessKind, AccessMode, CreateKind, EventKind};
+        let read = FsEvent::new(EventKind::Access(AccessKind::Close(AccessMode::Read)));
+        let open = FsEvent::new(EventKind::Access(AccessKind::Open(AccessMode::Any)));
+        let created = FsEvent::new(EventKind::Create(CreateKind::File));
+        assert!(!is_library_change(&read));
+        assert!(!is_library_change(&open));
+        assert!(is_library_change(&created));
+    }
+
+    #[test]
+    fn library_changes_are_debounced() {
+        let (dir, mut app) = app();
+        fs::write(dir.path().join("Rock/03 Yeni.flac"), b"").unwrap();
+        app.rescan_at = Some(Instant::now() + RESCAN_DEBOUNCE);
+        app.tick();
+        assert_eq!(app.track_count(), 5, "süre dolmadan taranmamalı");
+        assert!(app.next_wake(Instant::now()).is_some());
+        app.rescan_at = Some(Instant::now());
+        app.tick();
+        assert_eq!(app.track_count(), 6);
+        assert_eq!(app.rescan_at, None);
+    }
+
+    #[test]
+    fn visible_metadata_is_not_rescanned_on_every_tick() {
+        let (_dir, mut app) = app();
+        app.tick();
+        let key = app.meta_view_key.expect("görünür liste kuyruğa alınmalı");
+        app.tick();
+        assert_eq!(app.meta_view_key, Some(key));
+        app.rescan();
+        assert_eq!(
+            app.meta_view_key, None,
+            "yeniden tarama listeyi geçersiz kılar"
+        );
     }
 
     #[test]
@@ -2239,7 +2406,11 @@ mod tests {
         app.submit_online_search();
         assert!(started.elapsed() < Duration::from_millis(250));
         assert!(app.online_busy);
-        assert_eq!(app.tick_interval(), PLAYING_TICK);
+        assert_eq!(
+            app.next_wake(Instant::now()),
+            None,
+            "arama bitince iş parçacığı döngüyü uyandırır; yoklama gerekmez"
+        );
         app.cancel_online_job();
         assert!(!app.online_busy);
         assert_eq!(app.online_state, "cancelling…");

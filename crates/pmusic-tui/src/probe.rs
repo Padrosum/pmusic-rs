@@ -8,9 +8,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use crate::wake::Waker;
+
 /// Tek seferde kuyruğa alınacak en fazla dosya; çok büyük listelerde iş
 /// parçacığının arkasında kalanları bir sonraki tikte ekleriz.
 const BATCH: usize = 600;
+
+/// Arka plan işi bu kadar sonuçta bir döngüyü uyandırır; her dosyada uyandırmak
+/// büyük listelerde gereksiz yeniden çizime yol açar.
+const WAKE_EVERY: usize = 64;
 
 type Job = (PathBuf, Option<pmusic_core::TrackInfo>);
 
@@ -19,6 +25,7 @@ pub struct ProbeIndex {
     pending: HashSet<PathBuf>,
     tx: Sender<Job>,
     rx: Receiver<Job>,
+    waker: Waker,
 }
 
 impl Default for ProbeIndex {
@@ -29,42 +36,60 @@ impl Default for ProbeIndex {
             pending: HashSet::new(),
             tx,
             rx,
+            waker: Waker::default(),
         }
     }
 }
 
 impl ProbeIndex {
+    /// İşler bitince olay döngüsünü uyandıracak tutamaç.
+    pub fn set_waker(&mut self, waker: Waker) {
+        self.waker = waker;
+    }
+
     /// Verilen yolların eksik olanlarını tek bir arka plan işine koyar.
-    pub fn ensure<'a>(&mut self, paths: impl IntoIterator<Item = &'a PathBuf>) {
+    ///
+    /// Verilen yolların hepsi artık biliniyor ya da beklemedeyse `true` döner;
+    /// parti sınırı yüzünden bazıları kuyruğa alınamadıysa `false` (çağıran,
+    /// iş bitince yeniden denemeli).
+    pub fn ensure<'a>(&mut self, paths: impl IntoIterator<Item = &'a PathBuf>) -> bool {
         if self.pending.len() >= BATCH {
-            return;
+            return false;
         }
         let mut queue = Vec::new();
+        let mut covered = true;
         for path in paths {
-            if queue.len() >= BATCH {
-                break;
-            }
             if self.entries.contains_key(path) || self.pending.contains(path) {
                 continue;
+            }
+            if queue.len() >= BATCH {
+                covered = false;
+                break;
             }
             self.pending.insert(path.clone());
             queue.push(path.clone());
         }
         if queue.is_empty() {
-            return;
+            return covered;
         }
 
         let tx = self.tx.clone();
+        let waker = self.waker.clone();
         let queued = queue.clone();
         let spawned = std::thread::Builder::new()
             .name("pmusic-probe".into())
             .spawn(move || {
-                for path in queue {
+                let last = queue.len();
+                for (done, path) in queue.into_iter().enumerate() {
                     let info = pmusic_core::meta::probe(&path);
                     if tx.send((path, info)).is_err() {
-                        break;
+                        return;
+                    }
+                    if (done + 1) % WAKE_EVERY == 0 && done + 1 != last {
+                        waker.wake();
                     }
                 }
+                waker.wake();
             });
         if spawned.is_err() {
             // İş parçacığı açılamazsa yolları beklemede bırakma; sonraki tikte
@@ -72,7 +97,14 @@ impl ProbeIndex {
             for path in &queued {
                 self.pending.remove(path);
             }
+            return false;
         }
+        covered
+    }
+
+    /// Bekleyen arka plan işi var mı?
+    pub fn is_busy(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     /// Tamamlanan işleri önbelleğe alır.

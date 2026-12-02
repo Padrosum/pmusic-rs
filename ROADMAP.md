@@ -1,0 +1,211 @@
+# pmusic-rs yol haritası
+
+Bu belge pmusic-rs'in bundan sonraki yönünü tanımlar. İki ana hedef var:
+
+1. **Düşük donanımda rahat çalışan bir oynatıcı.** Eski bir dizüstünde, tek
+   çekirdekli bir sunucuda, Raspberry Pi'de veya SSH üzerinden açıldığında da
+   akıcı ve hafif kalmalı.
+2. **Arayüzün baştan elden geçirilmesi.** Arayüz göze sade, klavyeyle hızlı
+   kullanılır ve küçük terminallerde anlaşılır olmalı.
+
+Kapsamı `kurallar.md` belirler: yerel müzik önce gelir, minimalizm korunur,
+kullanıcı verisi güvendedir. Bu haritadaki her madde de o süzgeçten geçer.
+Maddeler tamamlandıkça `news.md`'ye yazılır ve burada işaretlenir.
+
+---
+
+## Performans bütçesi
+
+Performans hedefleri ölçülebilir olmalı. Aşağıdaki bütçe CI'da ve referans
+düşük donanımda takip edilir. Sayıların hepsi release build içindir.
+
+| Ölçüm | Bugün (2026-11-15) | Hedef |
+|---|---:|---:|
+| İlk TUI karesi (4k parça, sıcak önbellek) | 19,6 ms | ≤ 15 ms; 50k parçada ≤ 60 ms |
+| İlk karede RSS | 12,5 MiB | ≤ 10 MiB (4k), ≤ 25 MiB (50k) |
+| Boşta CPU (oynatma yok) | %0,95 → **%0** (2026-12-02) ✅ | ~0: yalnız olay gelince uyanmalı |
+| Çalarken CPU (MP3 320k, tek çekirdek) | sessiz WAV: %2,6 → %0,73; MP3 ölçülmedi | ≤ %3 (modern), ≤ %10 (referans düşük donanım) |
+| Saniyedeki uyanma (oynatma sırasında) | ana döngü ~1–2 ✅; ses sunucusu ~117 | ≤ 2 ana döngü; ses tamponu Faz 1.3 |
+| Stripped binary, varsayılan özellikler | 7,54 MB | ≤ 6 MB |
+| Stripped binary, `--no-default-features` | yok | ≤ 3 MB |
+| 50k parçalık soğuk tarama | ölçülmedi | ≤ 2 sn (SSD), ilerleme görünür |
+
+**Referans düşük donanım:** 2 GB RAM, 2 çekirdekli eski x86_64 (ör. Atom veya
+Celeron) ve Raspberry Pi 4 (aarch64). Önce ölçüm yapılır, sonra hedefler
+gerekirse düzeltilir.
+
+---
+
+## Faz 0 — Sabit zemin: ilk sürüm ve ölçüm altyapısı
+
+Önce bir referans noktası gerekiyor; ölçemediğimiz şeyi iyileştiremeyiz.
+
+- [ ] `v0.1.0` tag'i atılır; `release.yml` ve Arch PKGBUILD uçtan uca
+      doğrulanır.
+- [ ] Yerel kurulum HEAD'e güncellenir. `~/.local/bin/pmusic` şu an
+      `a44e96d` olarak damgalı.
+- [ ] **Ölçüm komutu:** `pmusic bench` (ya da `xtask bench`). Sentetik
+      fixture'larla (1k, 10k, 50k parça) ilk kare, RSS, tarama ve metadata
+      indeksleme süresini ölçüp JSON yazar.
+- [x] **Boşta ve çalarken CPU ölçümü:** `tools/measure.py` — PTY içinde
+      yalıtılmış koşu; `/proc/<pid>/task` ile CPU süresi, uyanma ve RSS.
+      (2026-12-02)
+- [ ] **CI'da performans kapısı:** bench sonucu bütçenin %20'sinden fazla
+      kötüleşirse uyarı verilir. Paylaşımlı CI makineleri gürültülü olduğu
+      için kesin kapı yerel referans makinede uygulanır.
+- [ ] `aarch64-unknown-linux-gnu` için çapraz derleme release'e eklenir.
+
+## Faz 1 — Performans: olay güdümlü çekirdek
+
+Asıl kazanç burada. Bugünkü döngü her turda koşulsuz yeniden çiziyor ve
+boştayken bile saniyede bir uyanıyor (`run.rs` → `event_loop`, `app.rs` →
+`IDLE_TICK`/`PLAYING_TICK`).
+
+### 1.1 Çizim ve olay döngüsü
+- [x] **Kirli bayrak (dirty flag):** durum değişmedikçe `terminal.draw`
+      çağrılmaz. Tuş, fare, boyut değişimi, worker mesajı ve saniyesi değişen
+      ilerleme çubuğu çizimi tetikler.
+- [x] **Tek kanallı olay döngüsü:** crossterm olayları, ses motoru
+      bildirimleri (bitti/hata), dosya izleyici, probe/artwork ve indirme
+      worker'ları tek bir `mpsc` kanalında birleşir. Sabit aralıklı tick
+      yerine bir sonraki anlamlı ana kadar uyunur.
+- [x] Boşta (oynatma yok, bildirim yok) **sıfır periyodik uyanma**.
+- [x] **Tembel ses cihazı:** ilk çalmada açılır, 15 sn boşta kalınca kapanır;
+      boştaki uyanmaların asıl kaynağı açık cihaz akışıydı (~117 /sn).
+- [x] Dosya izleyici erişim olaylarını yok sayar; yeniden tarama debounce'lu
+      (künye okuma ↔ tarama geri besleme döngüsü düzeltildi).
+- [x] Görünür liste değişmedikçe künye indeksi yeniden taranmaz.
+- [x] Oynatma sırasında ilerleme yalnız gösterilen saniye değişince
+      güncellenir; `tick_interval` yerine `App::next_wake`.
+- [ ] Liste satırları yalnız görünür pencere için üretilir (sanallaştırma);
+      50k parçada kaydırma O(görünür satır) olur.
+
+### 1.2 Bellek ve veri düzeni
+- [ ] Kütüphane modeli kompaktlaştırılır: yollar tek bir arena/`Box<str>`
+      havuzunda, parça başına sabit boyutlu kayıt; tekrarlanan sanatçı/albüm
+      dizgileri bir kez saklanır (interning).
+- [ ] Metadata indeksi diske önbelleklenir
+      (`~/.cache/pmusic/meta.bin`, mtime+boyut anahtarlı). İkinci açılışta
+      etiketler dosyalardan tekrar okunmaz.
+- [ ] Probe paralelliği çekirdek sayısına göre sınırlanır; düşük donanımda
+      arka plan indeksi arayüzü ve sesi aç bırakmaz. Ses thread'i en yüksek
+      önceliği alır, indeks thread'leri `nice`'lanır.
+- [ ] Kapak görüntüleri boyut anahtarlı LRU önbellekte tutulur ve sınırlı
+      bellek kullanır.
+
+### 1.3 Ses yolu
+- [ ] Çalarken CPU profillenir (`perf`, `cargo flamegraph`); çözücü ve
+      resampler maliyeti ayrı ayrı ölçülür.
+- [ ] Gereksiz resample'dan kaçınılır: cihaz kaynak örnekleme hızını
+      destekliyorsa doğrudan oradan açılır.
+- [ ] Tampon boyutu ayarlanabilir olur (düşük donanımda takılmayı önlemek
+      için daha büyük tampon).
+
+### 1.4 Binary ve bağımlılıklar
+- [ ] **Cargo özellik bayrakları (features):** `lua`, `online` (arama, store,
+      iTunes kapak), `cover`, `watch`, `games`. Varsayılan paket hepsini
+      içerir; `--no-default-features` yalnız yerel oynatıcıyı derler.
+- [ ] Release profili: `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`
+      denenir; kazanç ölçülerek karar verilir.
+- [ ] `chrono` gibi ağır bağımlılıkların gerçekten gerekip gerekmediği
+      gözden geçirilir; `cargo bloat` raporu README'ye eklenir.
+
+## Faz 2 — Arayüzün baştan tasarımı
+
+Hedef: göze sade, öğrenmesi kolay, klavyede hızlı ve 80×24'te bile tam
+kullanılabilir bir arayüz. Tasarım Faz 1'in olay güdümlü çizim modeli üzerine
+kurulur; görsel zenginlik performans bütçesini aşmamalı.
+
+### 2.1 Tasarım ilkeleri
+1. **İçerik önce:** çerçeve, başlık ve süs en aza iner; ekranın çoğu parça
+   listesine kalır.
+2. **Tek odak:** her an tek bir etkin bölüm vardır ve nerede olduğun açıkça
+   bellidir.
+3. **Kademeli ayrıntı:** dar terminalde yalnız gerekli olan görünür; genişlik
+   arttıkça kolon ve paneller eklenir.
+4. **Tutarlı klavye modeli:** gezinme (`j/k`, `g/G`, `/`), eylemler ve komut
+   modu (`:`) her görünümde aynı anlamı taşır.
+5. **Düşük renk desteği:** 16 renkli konsolda ve `NO_COLOR` ortamında da
+   okunaklıdır; Unicode çizgi karakterleri olmadan ASCII moduna düşebilir.
+
+### 2.2 Yapı
+- [ ] **Görünüm modeli:** Kütüphane (klasör/sanatçı/albüm), Kuyruk,
+      Çalma listeleri, Arama, İstatistik. Sekme satırı ya da sayı tuşlarıyla
+      (`1`–`5`) geçiş yapılır; bugünkü panel kalabalığı azalır.
+- [ ] **Kalıcı mini oynatıcı çubuğu:** alt kısımda tek satır (dar ekranda)
+      ya da iki satır; parça, ilerleme, ses ve tekrar durumunu gösterir.
+- [ ] **Bulanık arama (fuzzy finder):** her görünümde `/` ile açılır ve
+      anlık filtreler; sonuçlar sanallaştırılmış listede gösterilir.
+- [ ] **Komut paleti:** `:` ile açılır; geçmiş, tamamlama ve satır içi
+      yardım içerir (Go'daki `command`/`commandline` davranışıyla uyumlu).
+- [ ] **Bildirimler ve hatalar** tek bir durum satırında toplanır; hatalar
+      çözüm önerisiyle gösterilir (kurallar madde 10).
+- [ ] Albüm/kapak paneli isteğe bağlı olur ve kapatılabilir; kapalıyken hiç
+      kaynak harcamaz.
+
+### 2.3 Tema ve erişilebilirlik
+- [ ] Tema dosyası (TOML ya da mevcut Lua teması); hazır açık, koyu ve
+      16 renk temaları gelir.
+- [ ] `NO_COLOR`, ASCII çerçeve ve yüksek kontrast modları eklenir.
+- [ ] Tüm kısayollar `?` ile açılan aranabilir bir yardım ekranında
+      listelenir; kısayollar config'ten yeniden atanabilir.
+
+### 2.4 Geçiş ve uyumluluk
+- [ ] Mevcut kısayollar korunur; değişen her kısayol için README ve
+      `news.md`'de geçiş notu yazılır (kurallar madde 6).
+- [ ] Buffer tabanlı görsel testler (snapshot) 80×24, 100×30, 120×34 ve
+      160×40 boyutlarında tutulur; her tasarım değişikliği bunları günceller.
+- [ ] Tasarım önce ASCII taslak ve önizleme görselleriyle onaylanır, sonra
+      kodlanır.
+
+## Faz 3 — Parite açığını kapatmak
+
+Faz 1'deki olay döngüsü bu maddelerin çoğunu doğal olarak çözer.
+
+- [ ] Store senkronu iptal edilebilir arka plan işine taşınır; ilerleme
+      durum satırında görünür, `Esc` ile iptal edilir.
+- [ ] Store'dan tek varlık indirme (bugün tüm manifest iniyor).
+- [ ] `:stats` filtre ve sıralama etkileşimleri Go sürümüyle eşitlenir.
+- [ ] Go'daki Lua eklentileri tek tek çalıştırılarak denenir.
+- [ ] Go `ui` testlerinin eksik kalanları taşınır; `PARITY-SCORE.md`
+      yeniden puanlanır.
+
+## Faz 4 — Gerçek kullanım ve Go'nun emekliye ayrılması
+
+- [ ] Gerçek, büyük bir arşivle (binlerce parça) bir hafta günlük kullanım;
+      ölçümler referans düşük donanımda da tekrarlanır.
+- [ ] Sonuçlar yeterliyse `/usr/bin/pmusic` (Go) yerine Rust sürümü geçer;
+      Go deposu salt okunur referans olarak kalır.
+- [ ] `v1.0.0`: performans bütçesi tutuyor, yeni arayüz kararlı, parite
+      ≥ %95.
+
+## Faz 5 — Seçmeli iyileştirmeler
+
+Yalnız yerel dinleme deneyimini doğrudan iyileştirenler ve performans
+bütçesini bozmayanlar alınır.
+
+- [ ] OGG/Vorbis, Opus ve AAC (rodio/Symphonia özellikleri; yeni bağımlılık
+      yok, ayrı feature bayrağı).
+- [ ] MPRIS (D-Bus): masaüstü medya tuşları. `mpris` feature'ı arkasında,
+      varsayılanda açık; sunucu derlemelerinde kapalı.
+- [ ] Boşluksuz (gapless) çalma ve ReplayGain.
+- [ ] Idle engelleme için D-Bus ScreenSaver API'si (`systemd-inhibit` alt
+      süreci yerine).
+
+## Kapsam dışı
+
+`kurallar.md` madde 1, 2 ve 14 gereği bunlar planlanmıyor: streaming
+servisleri, hesap/bulut senkronu, ses görselleştirici, video, telemetri.
+
+---
+
+## Çalışma kuralları
+
+- Her performans iddiası `pmusic bench` çıktısıyla desteklenir; README'deki
+  tablo yalnız ölçümle güncellenir.
+- Her faz kendi içinde küçük ve gönderilebilir commit'lere bölünür; her
+  commit `cargo fmt`, `test`, `clippy -D warnings` ve release build'den
+  geçer.
+- Önerilen sıra: **Faz 0 → Faz 1.1 → Faz 2 → Faz 1.2–1.4 → Faz 3 → Faz 4.**
+  Yeni arayüz, eski çizim modelinin üzerine değil olay güdümlü çekirdeğin
+  üzerine kurulur; bu sayede aynı kod iki kez yazılmaz.

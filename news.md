@@ -1,5 +1,41 @@
 # Değişiklik günlüğü
 
+## 2026-12-02 — Olay güdümlü döngü ve tembel ses cihazı
+
+- **Olay güdümlü döngü:** Sabit tik (boşta 1 sn, çalarken 250 ms) kaldırıldı.
+  Terminal olayları ayrı bir okuyucu iş parçacığından, arka plan işlerinin
+  (künye, kapak, çevrim içi arama, dosya izleyici) sonuçları `Waker` ile tek
+  kanala düşer. Döngü yalnız olay, ekrandaki saniye değişimi, parça sonu,
+  bildirim süresi ya da bekleyen tarama için uyanır. Ekran yalnız bir şey
+  olduktan sonra çizilir; arka plandan gelen çizimler en çok 10 kare/sn.
+- **Tembel ses cihazı:** Cihaz açılışta değil ilk çalmada açılır; durduktan ya
+  da duraklatıldıktan 15 sn sonra kapanır. Duraklatılmış parça yeniden açılışta
+  kaldığı yerden sürer. Açık cihaz akışı hiçbir şey çalmasa da ses sunucusunu
+  saniyede ~117 kez uyandırıyordu.
+- **Düzeltme — izleyici döngüsü:** Dosya izleyici dosya açma/okuma olaylarını
+  da değişiklik sayıyordu; künye okumak yeniden taramayı, tarama da yeniden
+  künye okumayı tetikliyordu. Erişim olayları artık yok sayılır, yeniden
+  tarama 300 ms debounce ile birleştirilir.
+- **Künye indeksi:** Görünür liste değişmedikçe her olayda tüm yollar
+  kopyalanıp taranmaz.
+- **Davranış değişikliği:** Maskot animasyonu 4 kare/sn yerine oynatma
+  saniyesiyle (1 kare/sn) ilerler. Ses cihazı yoksa hata açılışta değil ilk
+  çalma denemesinde bildirilir.
+- Ölçüm: boşta CPU %0,95 → %0, uyanma 141 → 0 /sn, RSS 16,7 → 9,1 MiB;
+  çalarken CPU %2,6 → %0,73. Yöntem ve tablo README'de. Yeni araç:
+  `tools/measure.py`.
+- Testler: tembel cihaz, boşta kapatma ve konum koruma (cihaz testi),
+  zamanlı uyanma, erişim olayı filtresi, tarama debounce'u, künye indeksinin
+  yeniden taranmaması.
+
+## 2026-12-02 — Yol haritası
+
+- `ROADMAP.md` eklendi. İki hedef: düşük donanımda rahat çalışan, olay
+  güdümlü bir çekirdek (ölçülebilir performans bütçesi, `pmusic bench`,
+  feature bayraklarıyla küçük binary) ve arayüzün baştan tasarımı. Parite
+  açıkları, Go sürümünün emekliye ayrılması ve seçmeli iyileştirmeler
+  (OGG/Opus/AAC, MPRIS, gapless) fazlara bölündü. Kod değişikliği yok.
+
 ## 2026-11-21 — Arayüz yenilemesi
 
 - Paneller yuvarlak kenarlıklı; başlık ve sayaçlar üst kenarda hizalı, aktif

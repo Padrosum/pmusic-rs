@@ -176,6 +176,34 @@ toplandığı için ilk kare süresini beklemez.
 > sırasındaki CPU/enerji tüketimi ve büyük gerçek arşivde soğuk disk taraması
 > henüz ölçülmedi.
 
+### Boşta ve çalarken kaynak kullanımı
+
+Olay güdümlü döngüye geçişin (2026-12-02) önce/sonra ölçümü; aynı makine,
+4.000 parçalık sentetik kütüphane, 120×34 PTY, 20–30 sn pencere,
+`tools/measure.py` ile:
+
+| Ölçüm | Önce | Sonra |
+|---|---:|---:|
+| Boşta CPU | %0,95 | **%0,00** |
+| Boşta uyanma (tüm iş parçacıkları) | 141 /sn | **0 /sn** |
+| Boşta RSS | 16,7 MiB | **9,1 MiB** |
+| Çalarken CPU (sessiz WAV) | %2,6 | **%0,73** |
+| Çalarken uyanma | 214 /sn | **119 /sn** |
+| Duraklatıldıktan 15 sn sonra uyanma | ~117 /sn | **0 /sn** |
+
+Çalarken kalan uyanmaların ~117'si ses sunucusu (PipeWire/ALSA) tamponundan
+gelir; ana iş parçacığı saniyede yaklaşık bir kez uyanır. Ses cihazı ilk
+çalmada açılır, 15 sn boşta kalınca kapanır; duraklatılmış parça kaldığı
+yerden sürer.
+
+```bash
+tools/measure.py --seconds 30            # boşta
+tools/measure.py --seconds 30 --play     # sessiz WAV çalarken
+```
+
+Ölçüm aracı kullanıcının config, kuyruk ve istatistik dosyalarına dokunmaz;
+geçici XDG dizinleri kullanır.
+
 ## Geliştirme ve doğrulama
 
 ```bash

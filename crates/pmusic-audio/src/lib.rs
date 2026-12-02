@@ -5,9 +5,13 @@
 //! aynı: oynat/durdur, duraklat, ileri-geri sar, ses düzeyi, ilerleme.
 //!
 //! Tek fark tamamlanma bildirimi: beep'in `Callback` düğümü yerine parça
-//! bitince `poll_finished()` bir kez `true` döner. TUI her tikte bunu yoklar,
-//! böylece sıradaki parçaya geçiş aynı yerde kalır.
+//! bitince `poll_finished()` bir kez `true` döner. TUI bunu yoklar, böylece
+//! sıradaki parçaya geçiş aynı yerde kalır.
+//!
+//! Ses cihazı tembel açılır ve boşta kalınca kapatılır
+//! ([`player::DEVICE_IDLE_RELEASE`]); açık akış hiçbir şey çalmasa da ses
+//! sunucusunu sürekli uyandırır.
 
 pub mod player;
 
-pub use player::{AudioError, AudioInfo, Player, State, probe};
+pub use player::{AudioError, AudioInfo, DEVICE_IDLE_RELEASE, Player, State, probe};

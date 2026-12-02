@@ -5,7 +5,8 @@
 
 use std::io::{self, Stdout};
 use std::path::Path;
-use std::time::Duration;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
@@ -20,6 +21,7 @@ use ratatui::layout::Rect;
 use crate::app::{App, Panel};
 use crate::keys::{self, Action};
 use crate::render;
+use crate::wake::LoopEvent;
 
 /// pmusic'i verilen dizinle çalıştırır.
 pub fn run(root_dir: impl AsRef<Path>) -> anyhow::Result<()> {
@@ -47,28 +49,98 @@ pub fn run(root_dir: impl AsRef<Path>) -> anyhow::Result<()> {
     result
 }
 
+/// Arka plan işlerinden gelen yeniden çizimlerin en sık aralığı. Tuş ve fare
+/// olayları bu sınıra takılmaz; büyük kütüphane taranırken künye geldikçe
+/// saniyede onlarca kare çizilmesini önler.
+const BACKGROUND_FRAME: Duration = Duration::from_millis(100);
+
+/// Olay güdümlü döngü.
+///
+/// Sabit tik yoktur: döngü terminal olayı, arka plan işi haberi ya da
+/// `App::next_wake`'in verdiği zaman gelene kadar uyur. Boştaki uygulama hiç
+/// uyanmaz; çalarken ekrandaki saniye değiştikçe bir kez uyanır. Ekran yalnız
+/// bir şey olduktan sonra çizilir.
 fn event_loop(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     app: &mut App,
 ) -> anyhow::Result<()> {
-    while !app.should_quit {
-        terminal.draw(|frame| render::draw(frame, app))?;
-
-        let timeout: Duration = app.tick_interval();
-        if event::poll(timeout).context("olay beklenemedi")? {
-            match event::read().context("olay okunamadı")? {
-                Event::Key(key) => handle_key(app, key),
-                Event::Mouse(mouse) => {
-                    let area = terminal
-                        .size()
-                        .map(|size| Rect::new(0, 0, size.width, size.height))?;
-                    handle_mouse(app, mouse, area);
+    let (sender, receiver) = mpsc::channel();
+    app.waker().install(sender.clone());
+    std::thread::Builder::new()
+        .name("pmusic-input".into())
+        .spawn(move || {
+            loop {
+                let event = event::read();
+                let failed = event.is_err();
+                if sender.send(LoopEvent::Input(event)).is_err() || failed {
+                    break;
                 }
-                Event::Resize(_, _) => {}
-                _ => {}
             }
+        })
+        .context("girdi iş parçacığı başlatılamadı")?;
+
+    let mut dirty = true;
+    let mut urgent = true;
+    let mut last_draw: Option<Instant> = None;
+    while !app.should_quit {
+        let now = Instant::now();
+        let throttled =
+            !urgent && last_draw.is_some_and(|drawn| now.duration_since(drawn) < BACKGROUND_FRAME);
+        if dirty && !throttled {
+            terminal.draw(|frame| render::draw(frame, app))?;
+            dirty = false;
+            urgent = false;
+            last_draw = Some(Instant::now());
+        }
+
+        let mut wake_at = app.next_wake(now);
+        if dirty && let Some(drawn) = last_draw {
+            let frame_at = drawn + BACKGROUND_FRAME;
+            wake_at = Some(wake_at.map_or(frame_at, |at| at.min(frame_at)));
+        }
+        let first = match wake_at {
+            Some(at) => match receiver.recv_timeout(at.saturating_duration_since(now)) {
+                Ok(message) => Some(message),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            None => match receiver.recv() {
+                Ok(message) => Some(message),
+                Err(_) => break,
+            },
+        };
+
+        // Biriken her şeyi tek turda işle; ardından tek bir kare çizilir.
+        let mut message = first;
+        loop {
+            match message {
+                Some(LoopEvent::Input(event)) => {
+                    let event = event.context("olay okunamadı")?;
+                    urgent = true;
+                    match event {
+                        Event::Key(key) => handle_key(app, key),
+                        Event::Mouse(mouse) => {
+                            let area = terminal
+                                .size()
+                                .map(|size| Rect::new(0, 0, size.width, size.height))?;
+                            handle_mouse(app, mouse, area);
+                        }
+                        Event::Resize(_, _) => terminal.autoresize()?,
+                        _ => {}
+                    }
+                }
+                Some(LoopEvent::Wake) | None => {}
+            }
+            if app.should_quit {
+                break;
+            }
+            message = match receiver.try_recv() {
+                Ok(next) => Some(next),
+                Err(_) => break,
+            };
         }
         app.tick();
+        dirty = true;
     }
     app.shutdown();
     Ok(())
