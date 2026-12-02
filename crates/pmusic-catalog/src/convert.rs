@@ -230,17 +230,40 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// Sahte binary'nin dizini ve süreç başlatma kilidi; test bitene kadar
+    /// tutulur.
     #[cfg(unix)]
-    fn fake_binary(source: &str) -> (tempfile::TempDir, PathBuf) {
+    struct FakeDir {
+        _spawn: std::sync::MutexGuard<'static, ()>,
+        _dir: tempfile::TempDir,
+    }
+
+    /// Yazılan betik başka bir test iş parçacığının `fork`'u sırasında hâlâ
+    /// yazma için açıksa `exec` "Text file busy" (ETXTBSY) ile düşer. Sahte
+    /// binary kullanan testler bu kilitle sırayla çalışır.
+    #[cfg(unix)]
+    static SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(unix)]
+    fn fake_binary(source: &str) -> (FakeDir, PathBuf) {
         use std::os::unix::fs::PermissionsExt;
 
+        let spawn = SPAWN_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fake genlang");
         fs::write(&path, source).unwrap();
         let mut permissions = fs::metadata(&path).unwrap().permissions();
         permissions.set_mode(0o700);
         fs::set_permissions(&path, permissions).unwrap();
-        (dir, path)
+        (
+            FakeDir {
+                _spawn: spawn,
+                _dir: dir,
+            },
+            path,
+        )
     }
 
     #[test]
@@ -293,7 +316,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn reports_stderr_reason_and_output_limit() {
+    fn reports_stderr_reason() {
         let (_dir, failing) = fake_binary(
             "#!/bin/sh\nprintf '%s\\n' '/tmp/library.gl:3:1: ayrıştırma hatası:' 'özellik adı bekleniyor' '3 | yol = 1' >&2\nexit 1\n",
         );
@@ -307,7 +330,11 @@ mod tests {
             error.to_string(),
             "genlang: /tmp/library.gl:3:1: ayrıştırma hatası: özellik adı bekleniyor"
         );
+    }
 
+    #[cfg(unix)]
+    #[test]
+    fn enforces_output_limit() {
         let (_dir, large) = fake_binary("#!/bin/sh\nprintf '1234567890123456'\n");
         let error = CliConverter {
             binary: large,

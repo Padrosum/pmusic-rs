@@ -1,5 +1,13 @@
 # Değişiklik günlüğü
 
+## 2026-12-02 — Kararsız test düzeltmesi
+
+- `pmusic-catalog` sahte `genlang` testleri aralıklı olarak "Text file busy"
+  (ETXTBSY) ile düşüyordu: betik yazılırken başka bir test iş parçacığının
+  `fork`'u yazma tanıtıcısını devralıyordu. Sahte binary kullanan testler
+  artık bir kilitle sırayla çalışır; iki binary kullanan test ikiye bölündü.
+  20 ardışık koşuda hata yok.
+
 ## 2026-12-02 — Olay güdümlü döngü ve tembel ses cihazı
 
 - **Olay güdümlü döngü:** Sabit tik (boşta 1 sn, çalarken 250 ms) kaldırıldı.
