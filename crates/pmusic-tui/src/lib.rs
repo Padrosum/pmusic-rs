@@ -7,6 +7,7 @@
 
 pub mod app;
 pub mod artwork;
+pub mod bench;
 pub mod blackjack;
 pub mod command;
 pub mod inhibit;

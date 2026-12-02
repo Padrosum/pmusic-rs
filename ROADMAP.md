@@ -21,8 +21,8 @@ düşük donanımda takip edilir. Sayıların hepsi release build içindir.
 
 | Ölçüm | Bugün (2026-11-15) | Hedef |
 |---|---:|---:|
-| İlk TUI karesi (4k parça, sıcak önbellek) | 19,6 ms | ≤ 15 ms; 50k parçada ≤ 60 ms |
-| İlk karede RSS | 12,5 MiB | ≤ 10 MiB (4k), ≤ 25 MiB (50k) |
+| İlk TUI karesi (4k parça, sıcak önbellek) | 19,6 ms (PTY) · bench: 3,8 ms; 50k: 43 ms ✅ | ≤ 15 ms; 50k parçada ≤ 60 ms |
+| İlk karede RSS | bench: 7,8 MiB (4k) ✅, 28,6 MiB (50k) | ≤ 10 MiB (4k), ≤ 25 MiB (50k) |
 | Boşta CPU (oynatma yok) | %0,95 → **%0** (2026-12-02) ✅ | ~0: yalnız olay gelince uyanmalı |
 | Çalarken CPU (MP3 320k, tek çekirdek) | sessiz WAV: %2,6 → %0,73; MP3 ölçülmedi | ≤ %3 (modern), ≤ %10 (referans düşük donanım) |
 | Saniyedeki uyanma (oynatma sırasında) | ana döngü ~1–2 ✅; ses sunucusu ~117 | ≤ 2 ana döngü; ses tamponu Faz 1.3 |
@@ -41,19 +41,22 @@ gerekirse düzeltilir.
 Önce bir referans noktası gerekiyor; ölçemediğimiz şeyi iyileştiremeyiz.
 
 - [ ] `v0.1.0` tag'i atılır; `release.yml` ve Arch PKGBUILD uçtan uca
-      doğrulanır.
+      doğrulanır. *Hazır (2026-12-02): release adımları yerelde
+      denendi (damga, paket, SHA-256), PKGBUILD sözdizimi geçerli. Tag,
+      sahibinin onayıyla atılacak.*
 - [ ] Yerel kurulum HEAD'e güncellenir. `~/.local/bin/pmusic` şu an
       `a44e96d` olarak damgalı.
-- [ ] **Ölçüm komutu:** `pmusic bench` (ya da `xtask bench`). Sentetik
+- [x] **Ölçüm komutu:** `pmusic bench` (ya da `xtask bench`). Sentetik
       fixture'larla (1k, 10k, 50k parça) ilk kare, RSS, tarama ve metadata
       indeksleme süresini ölçüp JSON yazar.
 - [x] **Boşta ve çalarken CPU ölçümü:** `tools/measure.py` — PTY içinde
       yalıtılmış koşu; `/proc/<pid>/task` ile CPU süresi, uyanma ve RSS.
       (2026-12-02)
-- [ ] **CI'da performans kapısı:** bench sonucu bütçenin %20'sinden fazla
+- [x] **CI'da performans kapısı:** bench sonucu bütçenin %20'sinden fazla
       kötüleşirse uyarı verilir. Paylaşımlı CI makineleri gürültülü olduğu
       için kesin kapı yerel referans makinede uygulanır.
-- [ ] `aarch64-unknown-linux-gnu` için çapraz derleme release'e eklenir.
+- [x] `aarch64-unknown-linux-gnu` derlemesi CI'a ve release'e eklendi
+      (yerel ARM runner; çapraz derleme gerekmedi).
 
 ## Faz 1 — Performans: olay güdümlü çekirdek
 

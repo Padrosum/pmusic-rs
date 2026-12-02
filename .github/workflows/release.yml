@@ -8,20 +8,57 @@ permissions:
   contents: write
 
 jobs:
-  linux-amd64:
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - name: Install ALSA build dependencies
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      # Doğrulama başarılı olmadan yayın yok (kurallar.md madde 12).
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Test workspace
+        run: cargo test --workspace --locked
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build
         run: |
           PMUSIC_VERSION="${GITHUB_REF_NAME#v}" \
           PMUSIC_COMMIT="${GITHUB_SHA}" \
           cargo build --release --locked -p pmusic-cli
+      - name: Verify version stamp
+        run: target/release/pmusic --version | grep -F "${GITHUB_REF_NAME#v}"
       - name: Package
-        run: tar -czf pmusic-linux-x86_64.tar.gz -C target/release pmusic
+        run: |
+          name="pmusic-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}"
+          mkdir -p "dist/$name"
+          cp target/release/pmusic LICENSE README.md news.md "dist/$name/"
+          tar -czf "dist/$name.tar.gz" -C dist "$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pmusic-${{ matrix.arch }}
+          path: dist/*.tar.gz*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: pmusic-linux-x86_64.tar.gz
+          files: dist/*

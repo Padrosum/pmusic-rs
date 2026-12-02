@@ -1,5 +1,19 @@
 # Değişiklik günlüğü
 
+## 2026-12-02 — Ölçüm altyapısı ve sürüm hazırlığı
+
+- Yeni komut: `pmusic bench [--tracks 1000,10000,50000] [--size 120x34]
+  [--json dosya]`. Her boyutu ayrı süreçte, geçici sentetik WAV
+  kütüphanesiyle ölçer: tarama, ilk kare, künye okuma, RSS ve en yüksek RSS.
+- `bench/budget.json` ve `tools/bench_check.py`: ROADMAP bütçesiyle
+  karşılaştırma. CI her push'ta çalıştırır, aşımda uyarı verir.
+- İlk ölçüm: 4k parçada ilk kare 3,8 ms / RSS 7,8 MiB; 50k parçada ilk kare
+  43 ms / RSS 28,6 MiB (bütçe 25 MiB — Faz 1.2'nin hedefi).
+- CI'a `aarch64` (ubuntu-24.04-arm) test ve derleme işi eklendi.
+- Release workflow'u: yayından önce fmt, test ve clippy zorunlu; x86_64 ve
+  aarch64 paketleri, sürüm damgası doğrulaması ve SHA-256 özetleri. Paketler
+  LICENSE, README ve news.md içerir.
+
 ## 2026-12-02 — Kararsız test düzeltmesi
 
 - `pmusic-catalog` sahte `genlang` testleri aralıklı olarak "Text file busy"

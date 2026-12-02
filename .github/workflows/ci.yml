@@ -26,3 +26,19 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Release build
         run: cargo build --release --locked -p pmusic-cli
+      - name: Performance budget (warning only)
+        run: |
+          target/release/pmusic bench --tracks 4000,50000 --json bench-result.json
+          python3 tools/bench_check.py bench-result.json
+
+  aarch64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install ALSA build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - name: Test workspace
+        run: cargo test --workspace --locked
+      - name: Release build
+        run: cargo build --release --locked -p pmusic-cli

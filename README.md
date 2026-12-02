@@ -196,6 +196,19 @@ gelir; ana iş parçacığı saniyede yaklaşık bir kez uyanır. Ses cihazı il
 çalmada açılır, 15 sn boşta kalınca kapanır; duraklatılmış parça kaldığı
 yerden sürer.
 
+Büyüklüğe göre ilk kare, tarama, künye okuma ve bellek için yerleşik ölçüm
+komutu vardır; her boyut ayrı süreçte, geçici bir sentetik kütüphaneyle
+ölçülür:
+
+```bash
+pmusic bench                                  # 1k, 10k, 50k parça
+pmusic bench --tracks 4000,50000 --json r.json
+tools/bench_check.py r.json                   # bench/budget.json ile karşılaştır
+```
+
+CI her push'ta bütçeyi kontrol eder ve aşımda uyarı verir; paylaşımlı CI
+makineleri gürültülü olduğu için kesin kapı (`--strict`) yerelde kullanılır.
+
 ```bash
 tools/measure.py --seconds 30            # boşta
 tools/measure.py --seconds 30 --play     # sessiz WAV çalarken

@@ -1,0 +1,5 @@
+{
+  "_doc": "ROADMAP.md performans bütçesi. Değerler üst sınırdır; tools/bench_check.py karşılaştırır.",
+  "4000": { "first_frame_ms": 15, "rss_kib": 10240 },
+  "50000": { "first_frame_ms": 60, "rss_kib": 25600 }
+}

@@ -29,6 +29,13 @@ fn main() -> ExitCode {
             }
             catalog_command(&args[1..])
         }
+        "bench" => match bench_command(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("bench: {err:#}");
+                ExitCode::FAILURE
+            }
+        },
         "probe" => match args.get(1) {
             Some(path) => match pmusic_audio::probe(path) {
                 Ok(info) => {
@@ -252,6 +259,92 @@ fn scan_command(path: Option<&String>) -> anyhow::Result<()> {
     println!("{} klasör, {tracks} parça", folders.len());
     for folder in folders.iter().take(10) {
         println!("  {} ({} parça)", folder.name, folder.tracks.len());
+    }
+    Ok(())
+}
+
+/// `pmusic bench [--tracks 1000,10000,50000] [--size 120x34] [--json dosya]`
+///
+/// Her boyutu ayrı bir alt süreçte (`--single N`) ölçer ve sonuçları JSON
+/// dizisi olarak yazar. Kullanıcının kütüphanesine ve config'ine dokunmaz.
+fn bench_command(args: &[String]) -> anyhow::Result<()> {
+    use anyhow::{Context, bail};
+
+    let mut tracks: Vec<usize> = vec![1_000, 10_000, 50_000];
+    let mut size = (120u16, 34u16);
+    let mut json_path: Option<String> = None;
+    let mut single: Option<usize> = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let mut value = |name: &str| {
+            iter.next()
+                .cloned()
+                .with_context(|| format!("{name} bir değer bekliyor"))
+        };
+        match arg.as_str() {
+            "--tracks" => {
+                tracks = value("--tracks")?
+                    .split(',')
+                    .map(|part| part.trim().replace('_', "").parse::<usize>())
+                    .collect::<Result<_, _>>()
+                    .context("--tracks: virgülle ayrılmış sayılar bekleniyor")?;
+            }
+            "--size" => {
+                let raw = value("--size")?;
+                let (cols, rows) = raw
+                    .split_once('x')
+                    .context("--size: SÜTUNxSATIR bekleniyor (ör. 120x34)")?;
+                size = (cols.parse()?, rows.parse()?);
+            }
+            "--json" => json_path = Some(value("--json")?),
+            "--single" => single = Some(value("--single")?.parse()?),
+            "-h" | "--help" => {
+                println!(
+                    "kullanım: pmusic bench [--tracks 1000,10000,50000] [--size 120x34] [--json dosya]"
+                );
+                return Ok(());
+            }
+            other => bail!("bilinmeyen seçenek: {other}"),
+        }
+    }
+
+    if let Some(count) = single {
+        let result = pmusic_tui::bench::run_single(count, size.0, size.1)?;
+        println!("{}", serde_json::to_string(&result)?);
+        return Ok(());
+    }
+
+    let exe = std::env::current_exe().context("çalışan binary bulunamadı")?;
+    let mut results = Vec::new();
+    for count in tracks {
+        eprint!("{count} parça… ");
+        let output = std::process::Command::new(&exe)
+            .args(["bench", "--single", &count.to_string()])
+            .args(["--size", &format!("{}x{}", size.0, size.1)])
+            .output()
+            .context("ölçüm süreci başlatılamadı")?;
+        if !output.status.success() {
+            bail!(
+                "{count} parçalık ölçüm başarısız: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        let result: pmusic_tui::bench::BenchResult =
+            serde_json::from_slice(&output.stdout).context("ölçüm çıktısı okunamadı")?;
+        eprintln!(
+            "ilk kare {:.1} ms · tarama {:.1} ms · künye {:.0} ms · RSS {:.1} MiB",
+            result.first_frame_ms,
+            result.scan_ms,
+            result.meta_ms,
+            result.rss_kib as f64 / 1024.0
+        );
+        results.push(result);
+    }
+    let json = serde_json::to_string_pretty(&results)?;
+    match json_path {
+        Some(path) => std::fs::write(&path, format!("{json}\n"))
+            .with_context(|| format!("{path} yazılamadı"))?,
+        None => println!("{json}"),
     }
     Ok(())
 }
