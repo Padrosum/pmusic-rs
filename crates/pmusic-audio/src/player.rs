@@ -58,10 +58,129 @@ pub fn probe(path: impl AsRef<Path>) -> Result<AudioInfo, AudioError> {
     })
 }
 
+/// Çözme maliyeti ölçümü; bkz. [`profile_decode`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodeProfile {
+    /// Parçanın çalma süresi.
+    pub audio: Duration,
+    pub sample_rate: u32,
+    pub channels: u16,
+    /// Yalnız çözme (tüm örnekler).
+    pub decode: Duration,
+    /// Çözme + hedef hıza ve stereoya yeniden örnekleme.
+    pub decode_resample: Duration,
+    pub target_rate: u32,
+}
+
+impl DecodeProfile {
+    /// Gerçek zamanda çalarken tek çekirdekte harcanan pay (%).
+    pub fn decode_cpu_percent(&self) -> f64 {
+        percent(self.decode, self.audio)
+    }
+
+    pub fn resample_cpu_percent(&self) -> f64 {
+        percent(self.decode_resample.saturating_sub(self.decode), self.audio)
+    }
+}
+
+fn percent(cost: Duration, audio: Duration) -> f64 {
+    if audio.is_zero() {
+        return 0.0;
+    }
+    cost.as_secs_f64() / audio.as_secs_f64() * 100.0
+}
+
+/// Dosyayı çalmadan baştan sona çözer; çözücü ile yeniden örnekleyicinin
+/// maliyetini ayrı ayrı ölçer. `target_rate` kaynakla aynıysa yeniden
+/// örnekleme yalnız kanal düzenidir.
+pub fn profile_decode(
+    path: impl AsRef<Path>,
+    target_rate: u32,
+) -> Result<DecodeProfile, AudioError> {
+    let path = path.as_ref();
+    let open = || -> Result<Decoder<std::io::BufReader<File>>, AudioError> {
+        let file = File::open(path).map_err(|source| AudioError::Open {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Decoder::try_from(file).map_err(|err| AudioError::Decode {
+            path: path.to_path_buf(),
+            reason: err.to_string(),
+        })
+    };
+
+    let decoder = open()?;
+    let sample_rate = decoder.sample_rate().get();
+    let channels = decoder.channels().get();
+    let started = Instant::now();
+    let mut samples = 0u64;
+    let mut sink = 0f32;
+    for sample in decoder {
+        samples += 1;
+        sink += sample;
+    }
+    let decode = started.elapsed();
+    std::hint::black_box(sink);
+
+    let target = std::num::NonZero::new(target_rate.max(1)).expect("sıfır değil");
+    let stereo = std::num::NonZero::new(2).expect("sıfır değil");
+    let started = Instant::now();
+    let mut sink = 0f32;
+    for sample in rodio::source::UniformSourceIterator::new(open()?, stereo, target) {
+        sink += sample;
+    }
+    let decode_resample = started.elapsed();
+    std::hint::black_box(sink);
+
+    let frames = samples / u64::from(channels.max(1));
+    Ok(DecodeProfile {
+        audio: Duration::from_secs_f64(frames as f64 / f64::from(sample_rate.max(1))),
+        sample_rate,
+        channels,
+        decode,
+        decode_resample,
+        target_rate,
+    })
+}
+
 /// Boşta (durmuş ya da duraklatılmış) kalan cihaz akışı bu süreden sonra
 /// kapatılır. Açık akış hiçbir şey çalmasa bile ses sunucusunu saniyede yüzden
 /// fazla uyandırır; düşük güçlü sistemlerde bu boşta CPU'nun ana kaynağıdır.
 pub const DEVICE_IDLE_RELEASE: Duration = Duration::from_secs(15);
+
+/// Ses cihazı ayarları.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioOptions {
+    /// Cihaz tamponu (ms). Büyük tampon düşük donanımda takılmayı önler ve
+    /// ses geri çağrısını daha seyrek uyandırır; karşılığında duraklat/sar
+    /// tepkisi bu kadar gecikir. 20–1000 arasına kırpılır.
+    pub buffer_ms: u32,
+    /// Cihazı parçanın örnekleme hızıyla aç (cihaz destekliyorsa); böylece
+    /// süreç içinde yeniden örnekleme yapılmaz.
+    pub match_sample_rate: bool,
+}
+
+impl Default for AudioOptions {
+    fn default() -> Self {
+        Self {
+            buffer_ms: 100,
+            match_sample_rate: true,
+        }
+    }
+}
+
+impl AudioOptions {
+    pub const MIN_BUFFER_MS: u32 = 20;
+    pub const MAX_BUFFER_MS: u32 = 1000;
+
+    /// Verilen örnekleme hızında tampon uzunluğu (kare).
+    pub fn buffer_frames(&self, sample_rate: u32) -> u32 {
+        let ms = self
+            .buffer_ms
+            .clamp(Self::MIN_BUFFER_MS, Self::MAX_BUFFER_MS);
+        (u64::from(sample_rate) * u64::from(ms) / 1000).max(64) as u32
+    }
+}
 
 /// Cihaz akışını tutan oynatıcı.
 ///
@@ -75,6 +194,7 @@ pub const DEVICE_IDLE_RELEASE: Duration = Duration::from_secs(15);
 /// sürdürür.
 pub struct Player {
     device: Option<MixerDeviceSink>,
+    options: AudioOptions,
     sink: Option<rodio::Player>,
     state: State,
     volume: f32,
@@ -92,8 +212,14 @@ impl Player {
     /// Oynatıcıyı kurar. Ses cihazı ilk çalmada açılır; bu yüzden cihaz
     /// hatası burada değil `play` sırasında görünür.
     pub fn new() -> Result<Self, AudioError> {
+        Self::with_options(AudioOptions::default())
+    }
+
+    /// Ayarlı kurulum; bkz. [`AudioOptions`].
+    pub fn with_options(options: AudioOptions) -> Result<Self, AudioError> {
         Ok(Self {
             device: None,
+            options,
             sink: None,
             state: State::Stopped,
             volume: 1.0,
@@ -111,9 +237,37 @@ impl Player {
         self.device.is_some()
     }
 
-    fn ensure_device(&mut self) -> Result<&MixerDeviceSink, AudioError> {
+    /// Açık cihazın örnekleme hızı (Hz).
+    pub fn device_sample_rate(&self) -> Option<u32> {
+        self.device
+            .as_ref()
+            .map(|device| device.config().sample_rate().get())
+    }
+
+    pub fn options(&self) -> AudioOptions {
+        self.options
+    }
+
+    /// Ayarları değiştirir; açık cihaz bir sonraki açılışta yeni ayarla kurulur.
+    pub fn set_options(&mut self, options: AudioOptions) {
+        self.options = options;
+    }
+
+    /// Cihazı açar. `rate` verilmişse ve ayarlar izin veriyorsa cihaz o hızda
+    /// açılır; açık cihaz başka hızdaysa ve yeni hız destekleniyorsa yeniden
+    /// açılır.
+    fn ensure_device(&mut self, rate: Option<u32>) -> Result<&MixerDeviceSink, AudioError> {
+        let wanted = rate.filter(|_| self.options.match_sample_rate);
+        if let (Some(wanted), Some(current)) = (wanted, self.device_sample_rate())
+            && wanted != current
+            && default_device_supports(wanted)
+        {
+            self.sink = None;
+            self.device = None;
+        }
         if self.device.is_none() {
-            let mut device = rodio::DeviceSinkBuilder::open_default_sink()
+            let mut device = open_device(wanted, self.options)
+                .or_else(|_| rodio::DeviceSinkBuilder::open_default_sink())
                 .map_err(|err| AudioError::Device(err.to_string()))?;
             // Cihaz düşerken rodio'nun kendi uyarısını kapat; hata yönetimi bizde.
             device.log_on_drop(false);
@@ -137,12 +291,13 @@ impl Player {
             reason: err.to_string(),
         })?;
         let total = decoder.total_duration().unwrap_or_default();
+        let rate = decoder.sample_rate().get();
 
         // Önceki akışı bırak: `rodio::Player` düşünce kaynak da kesilir.
         self.sink = None;
 
         let volume = self.volume;
-        let sink = rodio::Player::connect_new(self.ensure_device()?.mixer());
+        let sink = rodio::Player::connect_new(self.ensure_device(Some(rate))?.mixer());
         sink.set_volume(volume);
         sink.append(decoder);
         if let Some(position) = start_at.filter(|position| !position.is_zero()) {
@@ -386,6 +541,48 @@ impl Player {
     }
 }
 
+fn default_output_device() -> Option<rodio::Device> {
+    use rodio::cpal::traits::HostTrait;
+    rodio::cpal::default_host().default_output_device()
+}
+
+/// Cihaz bu hızı herhangi bir yapılandırmada destekliyor mu?
+fn device_supports(device: &rodio::Device, rate: u32) -> bool {
+    rodio::DeviceTrait::supported_output_configs(device)
+        .map(|mut configs| {
+            configs
+                .any(|config| (config.min_sample_rate()..=config.max_sample_rate()).contains(&rate))
+        })
+        .unwrap_or(false)
+}
+
+fn default_device_supports(rate: u32) -> bool {
+    default_output_device().is_some_and(|device| device_supports(&device, rate))
+}
+
+/// Varsayılan cihazı istenen hız (destekleniyorsa) ve tamponla açar.
+fn open_device(
+    rate: Option<u32>,
+    options: AudioOptions,
+) -> Result<MixerDeviceSink, rodio::DeviceSinkError> {
+    let device = default_output_device().ok_or(rodio::DeviceSinkError::NoDevice)?;
+    let default_rate = rodio::DeviceTrait::default_output_config(&device)
+        .map(|config| config.sample_rate())
+        .unwrap_or(48_000);
+    let chosen = rate
+        .filter(|rate| *rate != default_rate && device_supports(&device, *rate))
+        .unwrap_or(default_rate);
+    let mut builder = rodio::DeviceSinkBuilder::from_device(device)?;
+    if let Some(rate) = std::num::NonZero::new(chosen) {
+        builder = builder.with_sample_rate(rate);
+    }
+    builder
+        .with_buffer_size(rodio::cpal::BufferSize::Fixed(
+            options.buffer_frames(chosen),
+        ))
+        .open_stream()
+}
+
 impl Drop for Player {
     fn drop(&mut self) {
         self.sink = None;
@@ -395,6 +592,35 @@ impl Drop for Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_decode_measures_audio_length() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        write_silent_wav(&path, 2);
+        let profile = profile_decode(&path, 48_000).unwrap();
+        assert_eq!(profile.sample_rate, 8_000);
+        assert_eq!(profile.channels, 1);
+        assert!((profile.audio.as_secs_f64() - 2.0).abs() < 0.01);
+        assert!(profile.decode_resample >= Duration::ZERO);
+    }
+
+    #[test]
+    fn buffer_frames_follow_rate_and_are_clamped() {
+        let options = AudioOptions::default();
+        assert_eq!(options.buffer_frames(48_000), 4_800);
+        assert_eq!(options.buffer_frames(44_100), 4_410);
+        let tiny = AudioOptions {
+            buffer_ms: 1,
+            ..options
+        };
+        assert_eq!(tiny.buffer_frames(48_000), 960, "en az 20 ms");
+        let huge = AudioOptions {
+            buffer_ms: 10_000,
+            ..options
+        };
+        assert_eq!(huge.buffer_frames(48_000), 48_000, "en çok 1 sn");
+    }
 
     /// Sessiz WAV üretir: 8 kHz, mono, 16-bit.
     fn write_silent_wav(path: &Path, seconds: u32) {

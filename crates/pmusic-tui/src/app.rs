@@ -345,7 +345,7 @@ impl App {
             Ok(history) => app.command_history = history,
             Err(err) => app.notify(format!("history: {err}")),
         }
-        match Player::new() {
+        match Player::with_options(app.prefs.audio_options()) {
             Ok(player) => {
                 app.player = Some(player);
                 app.player_set_volume(app.volume);

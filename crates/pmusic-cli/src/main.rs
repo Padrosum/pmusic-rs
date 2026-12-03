@@ -263,6 +263,39 @@ fn scan_command(path: Option<&String>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `pmusic bench --decode DOSYA...`: çözücü ve yeniden örnekleyici maliyeti.
+fn decode_bench(files: &[String]) -> anyhow::Result<()> {
+    println!(
+        "{:<40} {:>8} {:>9} {:>10} {:>12}",
+        "dosya", "süre", "Hz", "çözme %", "resample %"
+    );
+    for file in files {
+        let name: String = std::path::Path::new(file)
+            .file_name()
+            .map(|name| name.to_string_lossy().chars().take(40).collect())
+            .unwrap_or_default();
+        // 44,1 kHz kaynak için 48 kHz'e, diğerleri için 44,1 kHz'e: her
+        // durumda gerçek bir hız dönüşümü ölçülür.
+        let probe = pmusic_audio::probe(file)?;
+        let target = if probe.sample_rate == 48_000 {
+            44_100
+        } else {
+            48_000
+        };
+        let profile = pmusic_audio::profile_decode(file, target)?;
+        println!(
+            "{:<40} {:>7.1}s {:>9} {:>9.2}% {:>11.2}%",
+            name,
+            profile.audio.as_secs_f64(),
+            profile.sample_rate,
+            profile.decode_cpu_percent(),
+            profile.resample_cpu_percent(),
+        );
+    }
+    println!("(tek çekirdekte, gerçek zamanda çalarken harcanan pay)");
+    Ok(())
+}
+
 /// `pmusic bench [--tracks 1000,10000,50000] [--size 120x34] [--json dosya]`
 ///
 /// Her boyutu ayrı bir alt süreçte (`--single N`) ölçer ve sonuçları JSON
@@ -298,9 +331,15 @@ fn bench_command(args: &[String]) -> anyhow::Result<()> {
             }
             "--json" => json_path = Some(value("--json")?),
             "--single" => single = Some(value("--single")?.parse()?),
+            "--decode" => {
+                let files: Vec<String> = std::iter::once(value("--decode")?)
+                    .chain(iter.by_ref().cloned())
+                    .collect();
+                return decode_bench(&files);
+            }
             "-h" | "--help" => {
                 println!(
-                    "kullanım: pmusic bench [--tracks 1000,10000,50000] [--size 120x34] [--json dosya]"
+                    "kullanım: pmusic bench [--tracks 1000,10000,50000] [--size 120x34] [--json dosya]\n       pmusic bench --decode DOSYA..."
                 );
                 return Ok(());
             }

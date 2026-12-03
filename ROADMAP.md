@@ -25,7 +25,7 @@ düşük donanımda takip edilir. Sayıların hepsi release build içindir.
 | İlk karede RSS | bench: 7,0 MiB (4k) ✅, 16,6 MiB (50k) ✅ (2026-12-03) | ≤ 10 MiB (4k), ≤ 25 MiB (50k) |
 | Boşta CPU (oynatma yok) | %0,95 → **%0** (2026-12-02) ✅ | ~0: yalnız olay gelince uyanmalı |
 | Çalarken CPU (MP3 320k, tek çekirdek) | sessiz WAV: %2,6 → %0,73; MP3 ölçülmedi | ≤ %3 (modern), ≤ %10 (referans düşük donanım) |
-| Saniyedeki uyanma (oynatma sırasında) | ana döngü ~1–2 ✅; ses sunucusu ~117 | ≤ 2 ana döngü; ses tamponu Faz 1.3 |
+| Saniyedeki uyanma (oynatma sırasında) | ana döngü ~4, ses geri çağrısı 10 ✅; PipeWire data-loop ~94 (sunucu) | ≤ 2 ana döngü; ses tamponu Faz 1.3 |
 | Stripped binary, varsayılan özellikler | 7,54 MB | ≤ 6 MB |
 | Stripped binary, `--no-default-features` | yok | ≤ 3 MB |
 | 50k parçalık soğuk tarama | ölçülmedi | ≤ 2 sn (SSD), ilerleme görünür |
@@ -106,12 +106,18 @@ boştayken bile saniyede bir uyanıyor (`run.rs` → `event_loop`, `app.rs` →
       bellek kullanır. *(2026-12-03) En çok 8 kayıt ve 1 MiB.*
 
 ### 1.3 Ses yolu
-- [ ] Çalarken CPU profillenir (`perf`, `cargo flamegraph`); çözücü ve
-      resampler maliyeti ayrı ayrı ölçülür.
-- [ ] Gereksiz resample'dan kaçınılır: cihaz kaynak örnekleme hızını
-      destekliyorsa doğrudan oradan açılır.
-- [ ] Tampon boyutu ayarlanabilir olur (düşük donanımda takılmayı önlemek
-      için daha büyük tampon).
+- [x] Çalarken CPU profillenir (`perf`, `cargo flamegraph`); çözücü ve
+      resampler maliyeti ayrı ayrı ölçülür. *(2026-12-03) `pmusic bench
+      --decode DOSYA` ve `tools/measure.py` thread bazında uyanma dökümü.
+      48 kHz MP3: çözme %0,13, yeniden örnekleme %0,06 (tek çekirdek). Çalarken
+      uyanmaların ~94/sn'si PipeWire'ın süreç içi `data-loop` thread'i (sunucu
+      quantum'u, uygulamadan düşürülemez); pmusic'in kendi thread'leri ~14/sn.*
+- [x] Gereksiz resample'dan kaçınılır: cihaz kaynak örnekleme hızını
+      destekliyorsa doğrudan oradan açılır. *(2026-12-03) Hız değişince cihaz
+      yeniden açılır; `ui.json` → `match_sample_rate`.*
+- [x] Tampon boyutu ayarlanabilir olur (düşük donanımda takılmayı önlemek
+      için daha büyük tampon). *(2026-12-03) `ui.json` → `audio_buffer_ms`
+      (20–1000, varsayılan 100; önceki rodio varsayılanı 50).*
 
 ### 1.4 Binary ve bağımlılıklar
 - [ ] **Cargo özellik bayrakları (features):** `lua`, `online` (arama, store,

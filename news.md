@@ -1,5 +1,21 @@
 # Değişiklik günlüğü
 
+## 2026-12-03 — Ses yolu (Faz 1.3)
+
+- **Örnekleme hızı eşleme:** Ses cihazı çalınan parçanın örnekleme hızıyla
+  açılır (cihaz destekliyorsa); 44,1 kHz parçalar süreç içinde 48 kHz'e
+  çevrilmez. Hız değişen parçaya geçince cihaz yeniden açılır.
+- **Ayarlanabilir tampon:** Varsayılan 100 ms (önce 50 ms). Ses geri
+  çağrısının uyanması saniyede 20'den 10'a indi. Düşük donanımda takılma
+  olursa büyütülebilir.
+- `ui.json` yeni anahtarları: `audio_buffer_ms` (20–1000) ve
+  `match_sample_rate` (`true`/`false`).
+- **Ölçüm:** `pmusic bench --decode DOSYA...` çözme ve yeniden örnekleme
+  maliyetini ayrı ayrı yazar. `tools/measure.py` artık thread bazında uyanma
+  dökümü verir; `--rate` ve `--buffer-ms` seçenekleri eklendi. Çalarken kalan
+  uyanmaların çoğu PipeWire'ın süreç içindeki `data-loop` thread'inden gelir
+  ve sunucunun quantum ayarına bağlıdır.
+
 ## 2026-12-03 — Bellek ve künye önbelleği (Faz 1.2)
 
 - **Bellek:** Taranan klasör ağacı her klasörde alt ağacıyla birlikte

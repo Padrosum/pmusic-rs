@@ -50,15 +50,32 @@ pub struct UiPrefs {
     pub album_panel: bool,
     /// Eylem adı → tuş (ör. `"next": "ctrl+n"`). Bkz. `keys::ACTION_NAMES`.
     pub keys: BTreeMap<String, String>,
+    /// Ses cihazı tamponu (ms); düşük donanımda takılma olursa büyüt.
+    pub audio_buffer_ms: u32,
+    /// Cihazı parçanın örnekleme hızıyla aç (destekleniyorsa).
+    pub match_sample_rate: bool,
 }
 
 impl Default for UiPrefs {
     fn default() -> Self {
+        let audio = pmusic_audio::AudioOptions::default();
         Self {
             theme: String::new(),
             ascii: false,
             album_panel: true,
             keys: BTreeMap::new(),
+            audio_buffer_ms: audio.buffer_ms,
+            match_sample_rate: audio.match_sample_rate,
+        }
+    }
+}
+
+impl UiPrefs {
+    /// Ses ayarları.
+    pub fn audio_options(&self) -> pmusic_audio::AudioOptions {
+        pmusic_audio::AudioOptions {
+            buffer_ms: self.audio_buffer_ms,
+            match_sample_rate: self.match_sample_rate,
         }
     }
 }

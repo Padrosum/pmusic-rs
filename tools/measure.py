@@ -44,11 +44,11 @@ def write_silent_wav(path: Path, seconds: int, rate: int = 8000) -> None:
         handle.write(b"\0" * data_len)
 
 
-def make_library(root: Path, tracks: int, play_seconds: int) -> None:
+def make_library(root: Path, tracks: int, play_seconds: int, rate: int = 8000) -> None:
     # "00 Sessiz.wav" ilk klasörün ilk parçası olsun diye en üst sıradadır.
     first = root / "000 Ölçüm"
     first.mkdir(parents=True)
-    write_silent_wav(first / "00 Sessiz.wav", play_seconds)
+    write_silent_wav(first / "00 Sessiz.wav", play_seconds, rate)
     per_folder = 200
     for index in range(tracks):
         folder = root / f"Albüm {index // per_folder:03d}"
@@ -59,6 +59,7 @@ def make_library(root: Path, tracks: int, play_seconds: int) -> None:
 def proc_sample(pid: int) -> dict[str, int]:
     utime = stime = 0
     voluntary = involuntary = 0
+    threads: dict[str, int] = {}
     task_dir = Path(f"/proc/{pid}/task")
     for task in task_dir.iterdir():
         try:
@@ -68,7 +69,10 @@ def proc_sample(pid: int) -> dict[str, int]:
             stime += int(fields[12])
             for line in (task / "status").read_text().splitlines():
                 if line.startswith("voluntary_ctxt_switches"):
-                    voluntary += int(line.split()[1])
+                    count = int(line.split()[1])
+                    voluntary += count
+                    name = (task / "comm").read_text().strip()
+                    threads[name] = threads.get(name, 0) + count
                 elif line.startswith("nonvoluntary_ctxt_switches"):
                     involuntary += int(line.split()[1])
         except (FileNotFoundError, ProcessLookupError):
@@ -82,6 +86,7 @@ def proc_sample(pid: int) -> dict[str, int]:
         "voluntary": voluntary,
         "involuntary": involuntary,
         "rss_kib": rss_kib,
+        "threads": threads,
     }
 
 
@@ -114,6 +119,8 @@ def main() -> int:
     parser.add_argument("--cols", type=int, default=120)
     parser.add_argument("--rows", type=int, default=34)
     parser.add_argument("--json", help="sonucu bu dosyaya da yaz")
+    parser.add_argument("--rate", type=int, default=8000, help="çalınan WAV örnekleme hızı")
+    parser.add_argument("--buffer-ms", type=int, help="ui.json audio_buffer_ms")
     args = parser.parse_args()
 
     binary = Path(args.binary).expanduser().resolve()
@@ -125,12 +132,16 @@ def main() -> int:
         tmp_path = Path(tmp)
         music = tmp_path / "music"
         play_seconds = int(args.warmup + args.seconds + 30)
-        make_library(music, args.tracks, play_seconds)
+        make_library(music, args.tracks, play_seconds, args.rate)
         config_home = tmp_path / "config"
         (config_home / "pmusic").mkdir(parents=True)
         (config_home / "pmusic" / "config.json").write_text(
             json.dumps({"music_dir": str(music)})
         )
+        if args.buffer_ms is not None:
+            (config_home / "pmusic" / "ui.json").write_text(
+                json.dumps({"audio_buffer_ms": args.buffer_ms})
+            )
         env = dict(os.environ)
         env.update(
             {
@@ -199,6 +210,11 @@ def main() -> int:
         ),
         "terminal_bytes_per_sec": round(output / elapsed, 1),
         "rss_kib": after["rss_kib"],
+        "wakeups_by_thread": {
+            name: round((count - before["threads"].get(name, 0)) / elapsed, 1)
+            for name, count in sorted(after["threads"].items())
+            if count - before["threads"].get(name, 0) > 0
+        },
     }
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if args.json:

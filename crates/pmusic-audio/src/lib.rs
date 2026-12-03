@@ -14,4 +14,7 @@
 
 pub mod player;
 
-pub use player::{AudioError, AudioInfo, DEVICE_IDLE_RELEASE, Player, State, probe};
+pub use player::{
+    AudioError, AudioInfo, AudioOptions, DEVICE_IDLE_RELEASE, DecodeProfile, Player, State, probe,
+    profile_decode,
+};

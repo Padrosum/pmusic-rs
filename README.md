@@ -140,6 +140,10 @@ iTunes araması yalnız `c` ile açılan kapak görünümünde yapılır.
 { "theme": "kontrast", "keys": { "next": "n,ctrl+n", "queue": "U" } }
 ```
 
+Ses ayarları da aynı dosyadadır: `audio_buffer_ms` (cihaz tamponu, 20–1000,
+varsayılan 100; takılma olursa büyüt) ve `match_sample_rate` (cihazı parçanın
+örnekleme hızıyla aç, varsayılan `true`).
+
 Eylem adları `?` yardım ekranında görünür. Bozuk bir `ui.json` ezilmez;
 varsayılanlarla açılır ve uyarı gösterilir.
 
