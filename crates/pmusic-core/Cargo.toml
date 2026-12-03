@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# MP3/FLAC/WAV dışında OGG/Vorbis ve AAC/M4A dosyalarını da tara.
+formats = []
+
 [dependencies]
 anyhow.workspace = true
 dirs.workspace = true

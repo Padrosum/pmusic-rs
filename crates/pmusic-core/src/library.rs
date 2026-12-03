@@ -1,7 +1,8 @@
 //! Müzik dizini taraması: klasör ağacı, parça listesi ve düz liste.
 //!
 //! Go sürümündeki `internal/fs` paketinin karşılığı. Davranış korunur:
-//! - Yalnız `.mp3`, `.flac`, `.wav` desteklenir, karşılaştırma küçük harfle yapılır.
+//! - `.mp3`, `.flac`, `.wav` desteklenir (Go ile aynı); `formats` özelliğiyle
+//!   `.ogg`, `.oga`, `.m4a`, `.aac` de eklenir. Karşılaştırma küçük harfle yapılır.
 //! - Nokta ile başlayan girdiler atlanır.
 //! - Sembolik bağ döngüleri gerçek yollar üzerinden kırılır.
 //! - Girdiler ada göre sıralanır (`os.ReadDir` sözleşmesi).
@@ -14,7 +15,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Desteklenen uzantılar (küçük harf, nokta dahil).
-pub const SUPPORTED_EXTS: [&str; 3] = [".mp3", ".flac", ".wav"];
+#[cfg(not(feature = "formats"))]
+pub const SUPPORTED_EXTS: &[&str] = &[".mp3", ".flac", ".wav"];
+
+/// Desteklenen uzantılar (küçük harf, nokta dahil).
+#[cfg(feature = "formats")]
+pub const SUPPORTED_EXTS: &[&str] = &[".mp3", ".flac", ".wav", ".ogg", ".oga", ".m4a", ".aac"];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]

@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["lua", "online", "cover", "watch", "games"]
+default = ["lua", "online", "cover", "watch", "games", "formats"]
 # Lua eklentileri, temaları ve tuş fonksiyonları.
 lua = ["pmusic-lua/lua"]
 # Ağ ve çevrim içi işler: yt-dlp arama/indirme, mağaza eşitlemesi, iTunes kapak.
@@ -16,6 +16,8 @@ cover = ["dep:pmusic-cover"]
 watch = ["dep:notify"]
 # Blackjack mini oyunu.
 games = []
+# OGG/Vorbis ve AAC/M4A çalma.
+formats = ["pmusic-audio/formats"]
 
 [dependencies]
 anyhow.workspace = true
@@ -24,7 +26,7 @@ crossterm.workspace = true
 dirs.workspace = true
 libc = "0.2"
 notify = { workspace = true, optional = true }
-pmusic-audio = { path = "../pmusic-audio" }
+pmusic-audio = { path = "../pmusic-audio", default-features = false }
 pmusic-catalog = { path = "../pmusic-catalog", default-features = false }
 pmusic-cover = { path = "../pmusic-cover", default-features = false, optional = true }
 pmusic-core = { path = "../pmusic-core" }

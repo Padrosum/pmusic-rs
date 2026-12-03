@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["formats"]
+# OGG/Vorbis ve AAC/M4A çözücüleri (Symphonia; yeni bağımlılık değil).
+formats = ["rodio/vorbis", "rodio/mp4", "pmusic-core/formats"]
+
 [dependencies]
 anyhow.workspace = true
 pmusic-core = { path = "../pmusic-core" }
