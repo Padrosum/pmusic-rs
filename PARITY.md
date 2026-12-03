@@ -35,21 +35,25 @@ durumu ve bilinen farklılıklar açıkça tutulur.
 
 ## Bilinen farklar / kalan ince ayar
 
-- Go testlerinin tamamı Rust'a birebir çevrilmedi; Rust testleri ana davranış
-  sözleşmelerini kapsıyor. Komut registry'sinde 22 komut var, ancak bazı
-  mağaza/harici işlem akışları Go sürümündeki kadar asenkron değil.
-- `:stats` özet/top-track overlay'i verir; Go'daki tüm filtre ve sıralama
-  etkileşimleri henüz birebir değil.
+- Go `ui` testleri birebir çevrilmedi; davranış sözleşmeleri taşındı
+  (2026-12-03): oynatma hatası (ileti, seçim korunur, otomatik ilerleme
+  dönmez), kuyruğun yalnız değişince yazılması ve kayıt hatasının görünmesi,
+  dinleme kaydı (başlatma/atlama/tamamlama), harf duyarsız komut çözümü,
+  yazım hatası önerisi, `:stats` kapsamları. Go'daki marquee ve eski panel
+  düzeni Faz 2'deki yeni arayüzle bilerek değişti.
+- Komut hataları tek satırlık durum satırında gösterilir; Go çok satırlı
+  bildirim kutusu kullanır (ör. "Did you mean" listesi tek satırda).
+- `:stats` Go ile aynı kapsam, başlık ve süre biçimini kullanır; Rust ek
+  olarak İstatistik sekmesinde `h`/`l` ile dönemler arasında gezinir.
+- Mağaza: kurulu öğeler ağsız açılıp kapanır (Go gibi). Rust, kurulu olmayan
+  öğeyi tek başına ve arka planda indirebilir (Go `pmusic -s` ister); `Esc`
+  iptal eder. Süren bir HTTP isteği kesilemez, en çok 15 sn'de biter ve
+  sonucu yazılmaz.
 - `systemd-inhibit` screen idle'ını engeller; Go'nun doğrudan D-Bus
-  ScreenSaver cookie API'si değil. MPRIS kapsam dışı (Go sürümünde de yok).
-- Store seçimi `sync` ile manifestteki dosyaları indirir; tek varlık indirme
-  kadar dar değil. Bu yalnız kullanıcı `g` ile açıkça istediğinde ağa çıkar.
-- YouTube araması/indirme artık iptal edilebilir worker'da; store senkronu hâlâ
-  terminal olay döngüsünü bekletiyor. `yt-dlp` yoksa yerel oynatma etkilenmez.
+  ScreenSaver cookie API'si değil (Faz 5).
 - Cover online cache dosyası iTunes yanıtından alınır; embedded/folder/cache
   önceliği korunur. chafa bulunmaması yalnız `:art` görünümünü etkiler.
-- Rodio destekli ek formatlar (OGG/Opus/AAC) şimdilik açılmadı; MP3/FLAC/WAV
-  Go davranışıyla tutuldu.
+- Rodio destekli ek formatlar (OGG/Opus/AAC) şimdilik açılmadı (Faz 5).
 
 ## Kontroller
 

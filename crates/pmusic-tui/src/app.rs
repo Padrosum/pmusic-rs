@@ -117,6 +117,16 @@ struct EnabledStoreItems {
     themes: Vec<String>,
 }
 
+/// Arka planda süren tek mağaza indirmesi.
+struct StoreJob {
+    kind: &'static str,
+    name: &'static str,
+    cancel: Arc<AtomicBool>,
+    rx: Receiver<Result<PathBuf, String>>,
+}
+
+const STORE_KINDS: [&str; 3] = ["plugin", "theme", "catalog"];
+
 #[derive(Clone, Debug)]
 pub struct StatsView {
     pub title: String,
@@ -250,6 +260,11 @@ pub struct App {
     pub store_category: usize,
     pub store_cursor: usize,
     store_enabled: EnabledStoreItems,
+    /// Mağaza dosyalarının kökü (`~/.config/pmusic`); testlerde geçici dizin.
+    pub store_dir: Option<PathBuf>,
+    /// İndirme manifesti; testler ağsız bir adrese yönlendirir.
+    pub store_manifest: pmusic_catalog::Manifest,
+    store_job: Option<StoreJob>,
     pub stats_view: Option<StatsView>,
     pub stats_scroll: usize,
 
@@ -299,6 +314,7 @@ impl App {
                 .set_cache_dir(pmusic_core::meta_cache::default_dir());
         }
         app.start_watcher();
+        app.store_dir = config::app_dir();
         app.queue_path = config::queue_path();
         app.load_saved_queue();
         app.reload_catalog();
@@ -413,6 +429,9 @@ impl App {
             store_category: 0,
             store_cursor: 0,
             store_enabled: EnabledStoreItems::default(),
+            store_dir: None,
+            store_manifest: pmusic_catalog::store::default_manifest(),
+            store_job: None,
             stats_view: None,
             stats_scroll: 0,
             probe: crate::probe::ProbeIndex::default(),
@@ -805,6 +824,7 @@ impl App {
         }
         self.probe.poll();
         self.artwork.poll();
+        self.poll_store_job();
         if let Some(lua) = self.lua_engine.as_mut()
             && let Some(message) = lua.pop_notification()
         {
@@ -1242,7 +1262,7 @@ impl App {
         self.show_store = true;
         self.store_category = 0;
         self.store_cursor = 0;
-        if let Some(path) = config::app_dir().map(|dir| dir.join("enabled.json")) {
+        if let Some(path) = self.store_dir.clone().map(|dir| dir.join("enabled.json")) {
             match pmusic_core::persistence::load_json(&path) {
                 Ok(Some(enabled)) => self.store_enabled = enabled,
                 Ok(None) => self.store_enabled = EnabledStoreItems::default(),
@@ -1296,58 +1316,129 @@ impl App {
         }
     }
 
-    /// Açık `g` mağaza eylemiyle paketleri indirir ve eklenti/temayı etkinleştirir.
+    fn store_kind(&self) -> &'static str {
+        STORE_KINDS[self.store_category.min(2)]
+    }
+
+    /// Öğenin dosyası yerelde var mı (ağa çıkmadan açılıp kapanabilir mi)?
+    pub fn store_is_installed(&self, name: &str) -> bool {
+        self.store_dir.as_ref().is_some_and(|dir| {
+            pmusic_catalog::item_path(dir, self.store_kind(), name).is_ok_and(|path| path.exists())
+        })
+    }
+
+    /// Süren indirmenin adı.
+    pub fn store_busy(&self) -> Option<&'static str> {
+        self.store_job.as_ref().map(|job| job.name)
+    }
+
+    /// Süren indirmeyi iptal eder; sonuç gelse de dosya yazılmaz.
+    pub fn cancel_store_job(&mut self) {
+        if let Some(job) = self.store_job.take() {
+            job.cancel.store(true, Ordering::Relaxed);
+            self.notify(format!("store: {} indirmesi iptal edildi", job.name));
+        }
+    }
+
+    fn save_store_enabled(&mut self, message: String) {
+        let Some(dir) = self.store_dir.clone() else {
+            return;
+        };
+        match pmusic_core::persistence::save_json(&dir.join("enabled.json"), &self.store_enabled) {
+            Ok(()) => {
+                self.reload_lua();
+                self.notify(message);
+            }
+            Err(err) => self.notify(format!("store state: {err}")),
+        }
+    }
+
+    fn enable_store_item(&mut self, kind: &str, name: &str) {
+        let list = match kind {
+            "plugin" => &mut self.store_enabled.plugins,
+            "theme" => &mut self.store_enabled.themes,
+            _ => {
+                self.reload_catalog();
+                self.notify("örnek katalog kuruldu; ~/.config/pmusic/library.gl düzenlenebilir");
+                return;
+            }
+        };
+        if !list.iter().any(|item| item == name) {
+            list.push(name.to_string());
+        }
+        self.save_store_enabled(format!("enabled {name}"));
+    }
+
+    /// Seçili öğeyi açar/kapatır; kurulu değilse yalnız o dosyayı arka planda
+    /// indirir (`Esc` iptal eder). Kurulu öğeler için ağa çıkılmaz.
     pub fn store_activate(&mut self) {
         let Some((name, _)) = self.store_items().get(self.store_cursor).copied() else {
             return;
         };
-        let Some(config_dir) = config::app_dir() else {
+        let Some(config_dir) = self.store_dir.clone() else {
             self.notify("store: config directory unavailable");
             return;
         };
-        if self.store_category < 2 && self.store_is_enabled(name) {
-            if self.store_category == 0 {
-                self.store_enabled.plugins.retain(|item| item != name);
-            } else {
-                self.store_enabled.themes.retain(|item| item != name);
+        let kind = self.store_kind();
+        if kind != "catalog" && self.store_is_enabled(name) {
+            match kind {
+                "plugin" => self.store_enabled.plugins.retain(|item| item != name),
+                _ => self.store_enabled.themes.retain(|item| item != name),
             }
-            if let Err(err) = pmusic_core::persistence::save_json(
-                &config_dir.join("enabled.json"),
-                &self.store_enabled,
-            ) {
-                self.notify(format!("store state: {err}"));
-            } else {
-                self.reload_lua();
-                self.notify(format!("disabled {name}"));
-            }
+            self.save_store_enabled(format!("disabled {name}"));
             return;
         }
-        match pmusic_catalog::store::sync(&config_dir) {
+        if self.store_is_installed(name) {
+            self.enable_store_item(kind, name);
+            return;
+        }
+        if let Some(busy) = self.store_busy() {
+            self.notify(format!("store: {busy} indiriliyor (esc: iptal)"));
+            return;
+        }
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let waker = self.waker.clone();
+        let flag = Arc::clone(&cancel);
+        let manifest = self.store_manifest.clone();
+        let spawned = std::thread::Builder::new()
+            .name("pmusic-store".into())
+            .spawn(move || {
+                let result =
+                    pmusic_catalog::install_item(&config_dir, &manifest, kind, name, &flag)
+                        .map_err(|err| err.to_string());
+                let _ = tx.send(result);
+                waker.wake();
+            });
+        match spawned {
             Ok(_) => {
-                if self.store_category == 0
-                    && !self.store_enabled.plugins.iter().any(|item| item == name)
-                {
-                    self.store_enabled.plugins.push(name.to_string());
-                } else if self.store_category == 1
-                    && !self.store_enabled.themes.iter().any(|item| item == name)
-                {
-                    self.store_enabled.themes.push(name.to_string());
-                }
-                if self.store_category < 2 {
-                    if let Err(err) = pmusic_core::persistence::save_json(
-                        &config_dir.join("enabled.json"),
-                        &self.store_enabled,
-                    ) {
-                        self.notify(format!("store state: {err}"));
-                    } else {
-                        self.reload_lua();
-                        self.notify(format!("enabled {name}"));
-                    }
-                } else {
-                    self.reload_catalog();
-                    self.notify("sample catalog synced");
-                }
+                self.store_job = Some(StoreJob {
+                    kind,
+                    name,
+                    cancel,
+                    rx,
+                });
+                self.notify(format!("{name} indiriliyor… (esc: iptal)"));
             }
+            Err(err) => self.notify(format!("store: {err}")),
+        }
+    }
+
+    fn poll_store_job(&mut self) {
+        let Some(job) = self.store_job.as_ref() else {
+            return;
+        };
+        let result = match job.rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("indirme yarıda kaldı".into()),
+        };
+        let Some(job) = self.store_job.take() else {
+            return;
+        };
+        match result {
+            Ok(_) => self.enable_store_item(job.kind, job.name),
             Err(err) => self.notify(format!("store: {err}")),
         }
     }
@@ -1374,19 +1465,21 @@ impl App {
             }
             let count = tracks.len();
             self.queue.extend(tracks);
-            self.save_queue();
             self.notify(format!(
                 "folder queued: {count} tracks ({})",
                 self.queue.len()
             ));
+            // Kayıt hatası bilgi iletisini ezsin.
+            self.save_queue();
             return;
         }
         let Some(track) = self.selected_track() else {
             return;
         };
         self.queue.push(track.clone());
-        self.save_queue();
         self.notify(format!("queued: {}  ({})", track.name, self.queue.len()));
+        // Kayıt hatası bilgi iletisini ezsin.
+        self.save_queue();
     }
 
     /// Kuyruğun başını çalar; kuyruk boşsa `false` (sıralı geçişe düşülür).
@@ -1419,15 +1512,17 @@ impl App {
         }
         let removed = self.queue.remove(self.queue_cursor);
         self.queue_cursor = self.queue_cursor.min(self.queue.len().saturating_sub(1));
-        self.save_queue();
         self.notify(format!("kuyruktan çıkarıldı: {}", removed.name));
+        // Kayıt hatası bilgi iletisini ezsin.
+        self.save_queue();
     }
 
     pub fn queue_clear(&mut self) {
         self.queue.clear();
         self.queue_cursor = 0;
-        self.save_queue();
         self.notify("queue cleared");
+        // Kayıt hatası bilgi iletisini ezsin.
+        self.save_queue();
     }
 
     pub fn queue_move_cursor(&mut self, delta: i32) {
@@ -1569,12 +1664,13 @@ impl App {
             .cloned()
             .ok_or_else(|| format!("playlist not found: {name}"))?;
         self.queue.extend(playlist.tracks.iter().cloned());
-        self.save_queue();
         self.notify(format!(
             "queued playlist: {} ({})",
             playlist.name,
             playlist.tracks.len()
         ));
+        // Kayıt hatası bilgi iletisini ezsin.
+        self.save_queue();
         Ok(())
     }
 
@@ -1771,7 +1867,7 @@ impl App {
         }
         let name = first.split_whitespace().next().unwrap_or_default();
         let Some(command_def) = command::find(name.trim_end_matches('!')) else {
-            self.notify(format!("unknown command: {name}"));
+            self.notify(command::unknown_command_message(name.trim_end_matches('!')));
             return;
         };
         let parsed = match command::parser::parse(&line, command_def.value_flags) {
@@ -1955,7 +2051,7 @@ impl App {
             View::Stats => {
                 self.show_queue = false;
                 if self.stats_view.is_none() {
-                    self.open_stats("all", None);
+                    self.open_stats("today", None);
                 }
             }
         }
@@ -2093,34 +2189,45 @@ impl App {
             }
         };
         let artist_name = artist.clone();
-        let title = artist
-            .map(|name| format!("STATS · ARTIST · {name}"))
-            .unwrap_or_else(|| format!("STATS · {}", period.to_uppercase()));
+        // Go `OpenStats` başlıkları ve satır düzeni.
+        let title = match (artist.as_deref(), period) {
+            (Some(name), _) => format!("Artist · {name}"),
+            (None, "week") => "Listening · Last 7 Days".into(),
+            (None, "all") => "Listening · All Time".into(),
+            _ => "Today's Listening".into(),
+        };
         let mut lines = vec![
-            format!("Listening: {}s", summary.listening_seconds),
-            format!("Plays: {}", summary.plays),
-            format!("Completed: {}", summary.completions),
-            format!("Skipped: {}", summary.skips),
+            format!(
+                "Listening time   {}",
+                format_listening_seconds(summary.listening_seconds)
+            ),
+            format!("Tracks started   {}", summary.plays),
+            format!("Completed        {}", summary.completions),
+            format!("Skipped          {}", summary.skips),
             String::new(),
-            "Top tracks by listening time:".into(),
+            "Top tracks".into(),
         ];
+        if summary.top.is_empty() {
+            lines.push("  No listening activity recorded yet.".into());
+        }
         lines.extend(summary.top.iter().enumerate().map(|(index, track)| {
-            let artist = if track.track.artist.is_empty() {
-                String::new()
+            let name = if track.track.artist.is_empty() {
+                track.track.name.clone()
             } else {
-                format!("{} — ", track.track.artist)
+                format!("{} — {}", track.track.artist, track.track.name)
+            };
+            let name: String = if name.chars().count() > 38 {
+                name.chars().take(37).chain(std::iter::once('…')).collect()
+            } else {
+                name
             };
             format!(
-                "{:>2}. {artist}{} · {}s · {} plays",
+                "  {:>2}. {:<38} {}",
                 index + 1,
-                track.track.name,
-                track.listening_seconds,
-                track.plays
+                name,
+                format_listening_seconds(track.listening_seconds)
             )
         }));
-        if lines.len() == 6 {
-            lines.push("No listening data yet.".into());
-        }
         self.stats_scroll = 0;
         self.stats_view = Some(StatsView {
             title,
@@ -2130,9 +2237,9 @@ impl App {
         });
     }
 
-    /// İstatistik sekmesinde dönemler arasında gezinir: tümü → hafta → bugün.
+    /// İstatistik sekmesinde dönemler arasında gezinir: bugün → hafta → tümü.
     pub fn stats_cycle_period(&mut self, delta: i32) {
-        const PERIODS: [&str; 3] = ["all", "week", "today"];
+        const PERIODS: [&str; 3] = ["today", "week", "all"];
         let Some(view) = self.stats_view.as_ref() else {
             return;
         };
@@ -2154,12 +2261,41 @@ impl App {
             self.stats_scroll = (self.stats_scroll as i32 + delta).clamp(0, maximum) as usize;
         }
     }
+
+    /// `g`/`G`: başa ya da sona.
+    pub fn stats_scroll_to(&mut self, end: bool) {
+        if let Some(stats) = &self.stats_view {
+            self.stats_scroll = if end {
+                stats.lines.len().saturating_sub(1)
+            } else {
+                0
+            };
+        }
+    }
+}
+
+/// Go `formatListeningSeconds`: bir saatten uzunsa `1h 05m`, değilse `3m 07s`.
+pub fn format_listening_seconds(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    if seconds >= 3600 {
+        format!("{}h {:02}m", seconds / 3600, seconds % 3600 / 60)
+    } else {
+        format!("{}m {:02}s", seconds / 60, seconds % 60)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn listening_time_matches_go_format() {
+        assert_eq!(format_listening_seconds(0), "0m 00s");
+        assert_eq!(format_listening_seconds(65), "1m 05s");
+        assert_eq!(format_listening_seconds(3_600), "1h 00m");
+        assert_eq!(format_listening_seconds(3_725), "1h 02m");
+    }
 
     /// Geçici kütüphane: iki klasör, beş parça.
     fn library_dir() -> tempfile::TempDir {
@@ -2562,6 +2698,180 @@ mod tests {
         assert!(!app.show_store);
     }
 
+    // ---- Go `ui` test paritesi (Faz 3) ----
+
+    /// Fixture dosyaları boş: çözücü açamaz, cihaz hiç açılmaz.
+    fn app_with_player() -> (tempfile::TempDir, App) {
+        let (dir, mut app) = app();
+        app.player = Some(Player::new().unwrap());
+        (dir, app)
+    }
+
+    #[test]
+    fn playback_failure_is_reported_and_keeps_selection() {
+        let (_dir, mut app) = app_with_player();
+        app.focus_tracks();
+        app.move_down();
+        let selected = (app.folder_idx, app.track_idx);
+        app.play_selected();
+        assert!(app.now_playing.is_none());
+        assert_eq!((app.folder_idx, app.track_idx), selected, "seçim korunur");
+        assert!(
+            app.notification()
+                .is_some_and(|text| text.starts_with("Could not play")),
+            "{:?}",
+            app.notification()
+        );
+    }
+
+    #[test]
+    fn playback_failure_does_not_loop_forever() {
+        let (_dir, mut app) = app_with_player();
+        let track = app.folders[0].tracks[0].clone();
+        // Çalan parça varmış gibi; sıradakilerin hepsi bozuk.
+        app.now_playing = Some(track);
+        app.on_track_finished();
+        assert!(app.now_playing.is_none(), "bozuk sıradaki parçada durur");
+        app.on_track_finished();
+        assert!(app.now_playing.is_none());
+    }
+
+    #[test]
+    fn queue_mutations_persist_but_navigation_does_not() {
+        let (_dir, mut app) = app();
+        let state = tempfile::tempdir().unwrap();
+        let path = state.path().join("queue.json");
+        app.set_queue_path(Some(path.clone()));
+        app.focus_tracks();
+        app.enqueue_selected();
+        app.move_down();
+        app.enqueue_selected();
+        assert!(path.exists(), "ekleme kaydedilir");
+
+        fs::remove_file(&path).unwrap();
+        app.open_queue();
+        app.queue_move_cursor(1);
+        app.queue_move_cursor(-1);
+        app.close_queue();
+        assert!(!path.exists(), "gezinme ve kapatma yazmaz");
+
+        app.queue_reorder(1);
+        assert!(path.exists(), "yeniden sıralama kaydedilir");
+    }
+
+    #[test]
+    fn queue_save_failure_is_reported() {
+        let (_dir, mut app) = app();
+        let state = tempfile::tempdir().unwrap();
+        // Hedef bir dizin: dosya olarak yazılamaz.
+        app.set_queue_path(Some(state.path().to_path_buf()));
+        app.focus_tracks();
+        app.enqueue_selected();
+        assert!(
+            app.notification()
+                .is_some_and(|text| text.contains("queue save")),
+            "{:?}",
+            app.notification()
+        );
+    }
+
+    #[test]
+    fn playback_lifecycle_records_completion_and_skip() {
+        // Cihazsız App: oynatma mantığı çalışır, ses açılmaz.
+        let (_dir, mut app) = app();
+        app.listening = Some(ListenStore::load("").unwrap());
+        app.focus_tracks();
+        app.play_selected();
+        assert!(app.now_playing.is_some());
+        app.play_next(); // ilk parça atlandı
+        app.on_track_finished(); // ikinci parça tamamlandı
+        let summary = app.listening.as_ref().unwrap().all_time();
+        assert_eq!(summary.plays, 3, "üç parça başladı");
+        assert_eq!(summary.skips, 1);
+        assert_eq!(summary.completions, 1);
+    }
+
+    #[test]
+    fn shutdown_is_idempotent() {
+        let (_dir, mut app) = app();
+        app.shutdown();
+        app.shutdown();
+    }
+
+    #[test]
+    fn unknown_commands_suggest_close_matches() {
+        let (_dir, mut app) = app();
+        app.open_command();
+        app.command_input = "voleume 50".into();
+        app.run_command();
+        let text = app.notification().unwrap_or_default().to_string();
+        assert!(text.contains("did you mean :volume"), "{text}");
+        app.open_command();
+        app.command_input = "VOLUME 30".into();
+        app.run_command();
+        assert_eq!(app.volume_percent(), 30, "komut adı harf duyarsız");
+    }
+
+    #[test]
+    fn installed_store_items_toggle_without_network() {
+        let (_dir, mut app) = app();
+        let config = tempfile::tempdir().unwrap();
+        app.store_dir = Some(config.path().to_path_buf());
+        let theme = config.path().join("lua/themes/gruvbox.lua");
+        fs::create_dir_all(theme.parent().unwrap()).unwrap();
+        fs::write(&theme, "-- tema").unwrap();
+
+        app.open_store();
+        app.store_change_category(1);
+        let index = app
+            .store_items()
+            .iter()
+            .position(|(name, _)| *name == "gruvbox")
+            .unwrap();
+        app.store_cursor = index;
+        assert!(app.store_is_installed("gruvbox"));
+        assert!(!app.store_is_installed("catppuccin"));
+
+        app.store_activate();
+        assert!(app.store_busy().is_none(), "kurulu öğe indirilmez");
+        assert!(app.store_is_enabled("gruvbox"));
+        let saved = fs::read_to_string(config.path().join("enabled.json")).unwrap();
+        assert!(saved.contains("gruvbox"));
+
+        app.store_activate();
+        assert!(!app.store_is_enabled("gruvbox"));
+    }
+
+    #[test]
+    fn store_download_runs_in_background_and_can_be_cancelled() {
+        let (_dir, mut app) = app();
+        let config = tempfile::tempdir().unwrap();
+        app.store_dir = Some(config.path().to_path_buf());
+        // Ağsız: bağlantı hemen reddedilir.
+        for file in &mut app.store_manifest.files {
+            file.url = "http://127.0.0.1:9/yok".into();
+        }
+        app.open_store();
+        app.store_change_category(1);
+        app.store_activate();
+        assert!(
+            app.store_busy().is_some(),
+            "kurulu olmayan öğe arka plana gider"
+        );
+        app.cancel_store_job();
+        assert!(app.store_busy().is_none());
+        app.tick();
+        assert!(
+            !config.path().join("lua/themes").exists() || {
+                // İptal edilen indirme dosya yazmaz.
+                fs::read_dir(config.path().join("lua/themes"))
+                    .unwrap()
+                    .count()
+                    == 0
+            }
+        );
+    }
+
     #[test]
     fn catalog_playlist_is_visible_and_selectable_from_left_panel() {
         let (dir, mut app) = app();
@@ -2632,7 +2942,14 @@ mod tests {
         app.listening = Some(stats);
         app.open_stats("all", None);
         let view = app.stats_view.as_ref().unwrap();
-        assert!(view.lines.iter().any(|line| line.contains("Plays: 1")));
+        assert_eq!(view.title, "Listening · All Time");
+        assert!(view.lines.iter().any(|line| line == "Tracks started   1"));
+        assert!(
+            view.lines
+                .iter()
+                // `listen` tek çağrıda en çok 2 sn sayar (Go ile aynı).
+                .any(|line| line == "Listening time   0m 02s")
+        );
         assert!(
             view.lines
                 .iter()

@@ -1,6 +1,6 @@
 # Feature parity score
 
-## Current score: 87.7 / 100
+## Current score: 93.35 / 100 (2026-12-03; was 87.7)
 
 This is an **engineering estimate**, not a benchmark. The 100-point checklist
 (`PROGRESS.md`) measures whether planned Rust features exist and pass local
@@ -14,20 +14,21 @@ Formula: `Σ(checkpoints × estimated fidelity) / 100`.
 |---|---:|---:|---:|---|
 | Core and persistence | 15 | 100% | 15.00 | Go JSON field names, atomic write, mode, scanning and metadata tests |
 | Audio | 10 | 100% | 10.00 | MP3/FLAC/WAV; device tests for pause/seek/end; same supported formats |
-| GenLang/catalog/store | 8 | 85% | 6.80 | Resolution, playlists, albums and seed tested; store currently syncs the full manifest |
-| Search/download | 7 | 85% | 5.95 | Background TUI worker, cancelable process group, URL/path tests; store sync still blocks |
-| TUI interactions | 30 | 85% | 25.50 | Main panels, playback, queue, mouse, catalog, stats and overlays; some polish reduced |
-| Command mode | 15 | 80% | 12.00 | 22 commands/aliases and parser present; help/history and some command semantics are simpler |
-| Lua | 8 | 90% | 7.20 | Lua 5.1 API/hooks/require/reload tests; not every bundled Go plugin was exercised |
-| System/package/release | 7 | 75% | 5.25 | Watcher, idle inhibit, CI and PKGBUILD present; inhibit uses systemd helper, remote release unverified |
-| **Total** | **100** |  | **87.70** |  |
+| GenLang/catalog/store | 8 | 95% | 7.60 | Installed items toggle offline like Go; missing items download alone, in the background, cancellable |
+| Search/download | 7 | 95% | 6.65 | Cancellable workers for search, download and store; stale results dropped |
+| TUI interactions | 30 | 90% | 27.00 | Playback-failure, queue-persistence and listening-lifecycle contracts ported; layout intentionally redesigned (Phase 2) |
+| Command mode | 15 | 90% | 13.50 | Case-insensitive resolve, typo suggestions, Go `:stats` scopes/format; help is single-line status rather than multi-line overlay |
+| Lua | 8 | 100% | 8.00 | All 7 Go plugins, 3 themes and the sample init.lua run hermetically (`pmusic-lua/tests/go_plugins.rs`) |
+| System/package/release | 7 | 80% | 5.60 | CI feature matrix, hardened release; idle inhibit still a systemd helper (Phase 5) |
+| **Total** | **100** |  | **93.35** |  |
 
 ## Highest-impact next gap
 
-Make store synchronization cancellable background work and deepen catalog UI
-parity against the Go command/view tests. Re-score when those tests and user
-flows pass; current 87.7 remains an estimate, not an empirical benchmark.
+Idle inhibit through the D-Bus ScreenSaver API instead of a `systemd-inhibit`
+helper, and a real-archive week of use (Phase 4). The TUI layout differs from
+Go on purpose (Phase 2 redesign); its fidelity is scored on behaviour, not on
+pixel equality.
 
-The estimates should move only when backed by code/tests; they are not a claim
-that every Go test has already been ported. Known behavioral differences stay
+The estimates move only when backed by code/tests; they are not a claim that
+every Go test has been ported one to one. Known behavioral differences stay
 listed in `PARITY.md`.

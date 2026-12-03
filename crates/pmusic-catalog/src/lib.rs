@@ -22,4 +22,6 @@ pub use load::{LoadError, load};
 pub use overlay::{EntityInfo, Overlay, Playlist, UnresolvedPath};
 pub use path::{FILE_NAME, Options, PathError, find_path};
 pub use resolve::build;
-pub use store::{Manifest, ManifestFile, StoreError, SyncReport, sync, sync_manifest};
+pub use store::{
+    Manifest, ManifestFile, StoreError, SyncReport, install_item, item_path, sync, sync_manifest,
+};

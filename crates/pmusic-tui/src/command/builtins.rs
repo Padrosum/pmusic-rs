@@ -571,8 +571,13 @@ fn history(app: &mut App, parsed: &ParsedCommand) -> Result<Outcome, String> {
     }
 }
 
+/// Go `stats`: varsayılan kapsam bugün, kapsam büyük/küçük harf duyarsız.
 fn stats(_app: &mut App, parsed: &ParsedCommand) -> Result<Outcome, String> {
-    if parsed.arg(0) == Some("artist") {
+    let scope = parsed
+        .arg(0)
+        .map(str::to_lowercase)
+        .unwrap_or_else(|| "today".into());
+    if scope == "artist" {
         let artist = parsed
             .args
             .iter()
@@ -580,20 +585,21 @@ fn stats(_app: &mut App, parsed: &ParsedCommand) -> Result<Outcome, String> {
             .cloned()
             .collect::<Vec<_>>()
             .join(" ");
-        if artist.is_empty() {
-            return Err("kullanım: :stats artist <name>".into());
+        if artist.trim().is_empty() {
+            return Err("Missing artist name. Usage: :stats artist <name>".into());
         }
         return Ok(Outcome::OpenStats {
             period: "all".into(),
             artist: Some(artist),
         });
     }
-    let period = parsed.arg(0).unwrap_or("all");
-    if !matches!(period, "today" | "week" | "all") {
-        return Err(format!("geçersiz stats dönemi: {period}"));
+    if !matches!(scope.as_str(), "today" | "week" | "all") {
+        return Err(format!(
+            "Unknown statistics scope: {scope}. Usage: :stats [today|week|all|artist <name>]"
+        ));
     }
     Ok(Outcome::OpenStats {
-        period: period.to_string(),
+        period: scope,
         artist: None,
     })
 }
@@ -697,6 +703,36 @@ mod tests {
         );
         assert!(parse_position("150%", total, elapsed).is_err());
         assert!(parse_position("bozuk", total, elapsed).is_err());
+    }
+
+    #[test]
+    fn stats_scope_defaults_to_today_and_ignores_case() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new_offline(dir.path()).unwrap();
+        let run = |app: &mut App, input: &str| {
+            let parsed = crate::command::parser::parse(input, &[]).unwrap();
+            stats(app, &parsed)
+        };
+        let period = |outcome: Result<Outcome, String>| match outcome {
+            Ok(Outcome::OpenStats { period, artist }) => (period, artist),
+            _ => panic!("OpenStats bekleniyordu"),
+        };
+        assert_eq!(period(run(&mut app, "stats")), ("today".into(), None));
+        assert_eq!(period(run(&mut app, "stats WEEK")), ("week".into(), None));
+        assert_eq!(
+            period(run(&mut app, "stats Artist Duman")),
+            ("all".into(), Some("Duman".into()))
+        );
+        assert!(
+            run(&mut app, "stats artist")
+                .unwrap_err()
+                .contains("Missing artist name")
+        );
+        assert!(
+            run(&mut app, "stats yarın")
+                .unwrap_err()
+                .contains("Unknown statistics scope")
+        );
     }
 
     #[test]

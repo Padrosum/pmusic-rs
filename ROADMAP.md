@@ -198,13 +198,19 @@ kurulur; görsel zenginlik performans bütçesini aşmamalı.
 
 Faz 1'deki olay döngüsü bu maddelerin çoğunu doğal olarak çözer.
 
-- [ ] Store senkronu iptal edilebilir arka plan işine taşınır; ilerleme
-      durum satırında görünür, `Esc` ile iptal edilir.
-- [ ] Store'dan tek varlık indirme (bugün tüm manifest iniyor).
-- [ ] `:stats` filtre ve sıralama etkileşimleri Go sürümüyle eşitlenir.
-- [ ] Go'daki Lua eklentileri tek tek çalıştırılarak denenir.
-- [ ] Go `ui` testlerinin eksik kalanları taşınır; `PARITY-SCORE.md`
-      yeniden puanlanır.
+- [x] Store senkronu iptal edilebilir arka plan işine taşınır; ilerleme
+      durum satırında görünür, `Esc` ile iptal edilir. (2026-12-03)
+- [x] Store'dan tek varlık indirme (bugün tüm manifest iniyor). *(2026-12-03)
+      Kurulu öğeler Go gibi ağsız açılıp kapanır.*
+- [x] `:stats` filtre ve sıralama etkileşimleri Go sürümüyle eşitlenir.
+      *(2026-12-03) Varsayılan kapsam bugün, harf duyarsız kapsam, Go başlık
+      ve süre biçimi, `PgUp`/`PgDn`/`g`/`G`.*
+- [x] Go'daki Lua eklentileri tek tek çalıştırılarak denenir. *(2026-12-03)
+      7 eklenti, 3 tema ve örnek `init.lua`: `pmusic-lua/tests/go_plugins.rs`.*
+- [x] Go `ui` testlerinin eksik kalanları taşınır; `PARITY-SCORE.md`
+      yeniden puanlanır. *(2026-12-03) 87,7 → 93,35. Bulunan iki açık
+      düzeltildi: kuyruk kayıt hatası bilgi iletisiyle eziliyordu; komut adları
+      harf duyarlıydı ve yazım hatası önerisi yoktu.*
 
 ## Faz 4 — Gerçek kullanım ve Go'nun emekliye ayrılması
 

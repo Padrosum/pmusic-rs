@@ -253,6 +253,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
 
     if app.show_store {
         match key.code {
+            KeyCode::Esc if app.store_busy().is_some() => app.cancel_store_job(),
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('g') => app.close_store(),
             KeyCode::Left | KeyCode::Char('h') => app.store_change_category(-1),
             KeyCode::Right | KeyCode::Char('l') | KeyCode::Tab => app.store_change_category(1),
@@ -363,6 +364,22 @@ fn handle_key(app: &mut App, key: KeyEvent) {
             }
             KeyCode::Down | KeyCode::Char('j') => {
                 app.stats_scroll(1);
+                true
+            }
+            KeyCode::PageUp => {
+                app.stats_scroll(-10);
+                true
+            }
+            KeyCode::PageDown => {
+                app.stats_scroll(10);
+                true
+            }
+            KeyCode::Char('g') => {
+                app.stats_scroll_to(false);
+                true
+            }
+            KeyCode::Char('G') => {
+                app.stats_scroll_to(true);
                 true
             }
             KeyCode::Left | KeyCode::Char('h') => {

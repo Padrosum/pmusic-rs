@@ -1,5 +1,23 @@
 # Değişiklik günlüğü
 
+## 2026-12-03 — Go paritesi (Faz 3)
+
+- **Mağaza arka planda:** Kurulu eklenti/tema Go'daki gibi ağa çıkmadan açılıp
+  kapanır. Kurulu olmayan öğe yalnız kendi dosyası indirilerek arka planda
+  kurulur; arayüz beklemez, `Esc` iptal eder. Listede `↓` indirilecek
+  öğeleri gösterir.
+- **`:stats`:** Varsayılan kapsam bugün (Go gibi), kapsam harf duyarsız,
+  süreler `1h 05m` / `3m 07s` biçiminde, en çok dinlenenler Go düzeninde.
+  İstatistik ekranında `PgUp`/`PgDn`/`g`/`G` çalışır.
+- **Komutlar:** Komut adları harf duyarsız (`:VOLUME 30`). Bilinmeyen komutta
+  en yakın komutlar önerilir (`:voleume` → `:volume`).
+- **Düzeltme:** Kuyruk dosyası yazılamadığında hata, hemen ardından gelen
+  "queued" iletisiyle eziliyordu; artık hata görünür.
+- **Lua:** Go deposundaki 7 eklenti, 3 tema ve örnek `init.lua` Rust motorunda
+  testle çalıştırılıyor; hepsi değişiklik gerektirmeden çalıştı.
+- Go `ui` testlerindeki davranış sözleşmeleri taşındı; parite tahmini
+  87,7 → 93,35 (`PARITY-SCORE.md`).
+
 ## 2026-12-03 — Özellik bayrakları ve daha küçük binary (Faz 1.4)
 
 - **Özellik bayrakları:** `lua`, `online` (yt-dlp arama/indirme, mağaza,

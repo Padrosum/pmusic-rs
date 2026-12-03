@@ -55,6 +55,10 @@ pub enum StoreError {
     },
     #[error("bu derleme ağ desteği olmadan yapıldı (online özelliği kapalı)")]
     Disabled,
+    #[error("mağazada böyle bir öğe yok: {0}")]
+    UnknownItem(String),
+    #[error("indirme iptal edildi")]
+    Cancelled,
 }
 
 pub fn default_manifest() -> Manifest {
@@ -131,33 +135,105 @@ pub fn sync_manifest(
     let fetch = fetcher()?;
     for file in &manifest.files {
         let relative = destination_for(file)?;
-        let target = config_dir.join(&relative);
-        let bytes = fetch(&file.url).map_err(|reason| StoreError::Http {
-            name: file.name.clone(),
-            reason,
-        })?;
-        if bytes.len() > MAX_FILE_SIZE {
-            return Err(StoreError::TooLarge {
-                name: file.name.clone(),
-                size: bytes.len(),
-            });
-        }
-        let actual = format!("{:x}", Sha256::digest(&bytes));
-        if actual != file.sha256.to_lowercase() {
-            return Err(StoreError::HashMismatch {
-                name: file.name.clone(),
-            });
-        }
-        persistence::write_file_atomic(&target, &bytes, persistence::PRIVATE_FILE_MODE)?;
+        let seeded = install_file(config_dir, file, &relative, &fetch)?;
         report.installed.push(relative);
         if file.kind == "catalog" && file.name == "library" {
-            report.skipped_existing_catalog |= !seed_library_gl(config_dir, &bytes)?;
+            report.skipped_existing_catalog |= !seeded;
         }
     }
     Ok(report)
 }
 
 type Fetch = Box<dyn Fn(&str) -> Result<Vec<u8>, String>>;
+
+/// Tek dosyayı indirir, boyut ve SHA-256 doğrular, atomik olarak yazar.
+/// Örnek katalogsa `library.gl` yoksa onu da seed eder; seed edildiyse `true`.
+fn install_file(
+    config_dir: &Path,
+    file: &ManifestFile,
+    relative: &Path,
+    fetch: &Fetch,
+) -> Result<bool, StoreError> {
+    let bytes = fetch(&file.url).map_err(|reason| StoreError::Http {
+        name: file.name.clone(),
+        reason,
+    })?;
+    write_verified(config_dir, file, relative, &bytes)
+}
+
+fn write_verified(
+    config_dir: &Path,
+    file: &ManifestFile,
+    relative: &Path,
+    bytes: &[u8],
+) -> Result<bool, StoreError> {
+    if bytes.len() > MAX_FILE_SIZE {
+        return Err(StoreError::TooLarge {
+            name: file.name.clone(),
+            size: bytes.len(),
+        });
+    }
+    let actual = format!("{:x}", Sha256::digest(bytes));
+    if actual != file.sha256.to_lowercase() {
+        return Err(StoreError::HashMismatch {
+            name: file.name.clone(),
+        });
+    }
+    persistence::write_file_atomic(
+        &config_dir.join(relative),
+        bytes,
+        persistence::PRIVATE_FILE_MODE,
+    )?;
+    if file.kind == "catalog" && file.name == "library" {
+        return seed_library_gl(config_dir, bytes);
+    }
+    Ok(false)
+}
+
+/// Öğenin kurulu dosya yolu (`config_dir` altında).
+pub fn item_path(config_dir: &Path, kind: &str, name: &str) -> Result<PathBuf, StoreError> {
+    let file = default_manifest()
+        .files
+        .into_iter()
+        .find(|file| file.kind == kind && file.name == name)
+        .ok_or_else(|| StoreError::UnknownItem(name.to_string()))?;
+    Ok(config_dir.join(destination_for(&file)?))
+}
+
+/// Manifestteki tek bir öğeyi indirip kurar; diğer dosyalara dokunmaz.
+///
+/// `cancelled` indirme bittiğinde `true` ise dosya yazılmaz ve
+/// [`StoreError::Cancelled`] döner. (Süren bir HTTP isteği kesilemez; en çok
+/// 15 sn zaman aşımıyla biter.)
+pub fn install_item(
+    config_dir: impl AsRef<Path>,
+    manifest: &Manifest,
+    kind: &str,
+    name: &str,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<PathBuf, StoreError> {
+    use std::sync::atomic::Ordering;
+    let config_dir = config_dir.as_ref();
+    let file = manifest
+        .files
+        .iter()
+        .find(|file| file.kind == kind && file.name == name)
+        .ok_or_else(|| StoreError::UnknownItem(name.to_string()))?;
+    let relative = destination_for(file)?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(StoreError::Cancelled);
+    }
+    let fetch = fetcher()?;
+    let bytes = fetch(&file.url).map_err(|reason| StoreError::Http {
+        name: file.name.clone(),
+        reason,
+    })?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(StoreError::Cancelled);
+    }
+    write_verified(config_dir, file, &relative, &bytes)?;
+    Ok(config_dir.join(relative))
+}
 
 #[cfg(feature = "net")]
 fn fetcher() -> Result<Fetch, StoreError> {
@@ -195,6 +271,62 @@ pub fn seed_library_gl(config_dir: &Path, bytes: &[u8]) -> Result<bool, StoreErr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    #[test]
+    fn write_verified_checks_hash_and_seeds_catalog_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = b"Parca : tur {}";
+        let mut file = ManifestFile {
+            name: "library".into(),
+            kind: "catalog".into(),
+            url: String::new(),
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+            destination: String::new(),
+        };
+        let relative = destination_for(&file).unwrap();
+        assert!(write_verified(dir.path(), &file, &relative, bytes).unwrap());
+        assert!(dir.path().join("gl/library.gl").exists());
+        assert_eq!(fs::read(dir.path().join("library.gl")).unwrap(), bytes);
+        assert!(
+            !write_verified(dir.path(), &file, &relative, bytes).unwrap(),
+            "var olan library.gl ezilmez"
+        );
+
+        file.sha256 = "00".into();
+        assert!(matches!(
+            write_verified(dir.path(), &file, &relative, bytes),
+            Err(StoreError::HashMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn item_paths_and_unknown_items() {
+        let dir = Path::new("/cfg");
+        assert_eq!(
+            item_path(dir, "theme", "gruvbox").unwrap(),
+            PathBuf::from("/cfg/lua/themes/gruvbox.lua")
+        );
+        assert!(matches!(
+            item_path(dir, "plugin", "yok"),
+            Err(StoreError::UnknownItem(_))
+        ));
+    }
+
+    #[test]
+    fn cancelled_install_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cancelled = std::sync::atomic::AtomicBool::new(true);
+        let result = install_item(
+            dir.path(),
+            &default_manifest(),
+            "theme",
+            "gruvbox",
+            &cancelled,
+        );
+        assert!(matches!(result, Err(StoreError::Cancelled)));
+        assert!(!dir.path().join("lua").exists());
+    }
 
     fn file(name: &str, kind: &str, destination: &str) -> ManifestFile {
         ManifestFile {

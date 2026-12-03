@@ -991,7 +991,7 @@ fn draw_stats_view(frame: &mut Frame, app: &App, body: Rect) {
     }
     let styles = &app.styles;
     let mut tabs = vec![Span::styled(" İstatistik ", styles.title)];
-    for (period, label) in [("all", "Tümü"), ("week", "Bu hafta"), ("today", "Bugün")] {
+    for (period, label) in [("today", "Bugün"), ("week", "Bu hafta"), ("all", "Tümü")] {
         let style = if stats.artist.is_none() && stats.period == period {
             styles.selected
         } else {
@@ -1004,6 +1004,15 @@ fn draw_stats_view(frame: &mut Frame, app: &App, body: Rect) {
         tabs.push(Span::styled(format!("  sanatçı: {artist}"), styles.accent));
     }
     frame.render_widget(Paragraph::new(Line::from(tabs)), row(body, 0));
+    if body.height > 1 {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                format!(" {}", stats.title),
+                styles.accent,
+            ))),
+            row(body, 1),
+        );
+    }
     let lines: Vec<Line> = stats
         .lines
         .iter()
@@ -1740,8 +1749,12 @@ fn draw_store(frame: &mut Frame, app: &App) {
         .iter()
         .enumerate()
         .map(|(index, (name, description))| {
-            let marker = if app.store_is_enabled(name) {
+            let marker = if app.store_busy() == Some(*name) {
+                if app.glyphs.rounded { "…" } else { "~" }
+            } else if app.store_is_enabled(name) {
                 if app.glyphs.rounded { "✓" } else { "*" }
+            } else if !app.store_is_installed(name) {
+                if app.glyphs.rounded { "↓" } else { "v" }
             } else {
                 app.glyphs.dot
             };
@@ -1763,7 +1776,11 @@ fn draw_store(frame: &mut Frame, app: &App) {
             overlay_block(app)
                 .title(Span::styled(format!(" MAĞAZA · {category} "), styles.title))
                 .title_bottom(Span::styled(
-                    " h/l: kategori · j/k: seç · enter: kur/aç · esc: kapat ",
+                    match app.store_busy() {
+                        Some(name) => format!(" {name} indiriliyor… · esc: iptal "),
+                        None => " h/l: kategori · j/k: seç · enter: kur/aç · esc: kapat · ↓ indirilecek "
+                            .to_string(),
+                    },
                     styles.dim,
                 )),
         ),
