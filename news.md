@@ -1,5 +1,13 @@
 # Değişiklik günlüğü
 
+## 2026-12-03 — Tek komutla kurulum
+
+- `curl -fsSL https://raw.githubusercontent.com/Padrosum/pmusic-rs/main/install.sh | sh`
+  pmusic'i `~/.local/bin`'e kurar: sürüm varsa doğrulanmış hazır ikili, yoksa
+  kaynaktan derleme. Önceki ikili yedeklenir.
+- Arch paketi (`packaging/arch`) makepkg'in LTO ayarıyla derlenemiyordu;
+  düzeltildi ve Go `pmusic-git` paketiyle çakışma tanımlandı.
+
 ## 2026-12-03 — Medya tuşları, boşluksuz geçiş, yeni biçimler (Faz 5)
 
 - **Medya tuşları (MPRIS):** Klavyenin oynat/duraklat/ileri/geri tuşları,

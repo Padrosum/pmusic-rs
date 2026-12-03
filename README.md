@@ -32,6 +32,20 @@ GenLang mağazası ve kapak araması isteğe bağlıdır.
 
 ## Kurulum
 
+### Tek komutla
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Padrosum/pmusic-rs/main/install.sh | sh
+```
+
+Yayımlanmış bir sürüm varsa x86_64/aarch64 ikilisini indirir ve SHA-256 ile
+doğrular; yoksa kaynaktan derler (Rust, git ve ALSA başlıkları gerekir).
+`~/.local/bin/pmusic`'e kurar, root istemez; önceki ikiliyi
+`~/.local/share/pmusic-backups/` altına yedekler. Ayarlar:
+`PMUSIC_VERSION=v0.1.0`, `PMUSIC_PREFIX=/opt/pmusic`, `PMUSIC_FROM_SOURCE=1`,
+`PMUSIC_CARGO_FLAGS="--no-default-features"` (hafif derleme). Çalıştırmadan
+önce okumak istersen: `curl -fsSL …/install.sh -o install.sh && less install.sh`.
+
 ### Kaynaktan
 
 Linux'ta ALSA geliştirme başlıkları ve `pkg-config` gerekir:
