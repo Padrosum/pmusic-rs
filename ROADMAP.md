@@ -49,8 +49,8 @@ gerekirse düzeltilir.
       doğrulanır. *Hazır (2026-12-02): release adımları yerelde
       denendi (damga, paket, SHA-256), PKGBUILD sözdizimi geçerli. Tag,
       sahibinin onayıyla atılacak.*
-- [ ] Yerel kurulum HEAD'e güncellenir. `~/.local/bin/pmusic` şu an
-      `a44e96d` olarak damgalı.
+- [x] Yerel kurulum HEAD'e güncellenir. *(2026-12-03) `~/.local/bin/pmusic`
+      → `73a160d`; önceki ikili `~/.local/share/pmusic-backups/` altında.*
 - [x] **Ölçüm komutu:** `pmusic bench` (ya da `xtask bench`). Sentetik
       fixture'larla (1k, 10k, 50k parça) ilk kare, RSS, tarama ve metadata
       indeksleme süresini ölçüp JSON yazar.
