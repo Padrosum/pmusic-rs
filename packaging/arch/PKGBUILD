@@ -15,8 +15,12 @@ optdepends=('yt-dlp: YouTube search and downloads'
 source=("$pkgname::git+https://github.com/Padrosum/pmusic-rs.git#branch=main")
 sha256sums=('SKIP')
 
+# makepkg'in -flto C bayrakları gömülü Lua'yı GCC LTO nesnesi yapar; Rust
+# bağlayıcısı okuyamaz. Rust tarafı zaten Cargo profiliyle LTO'lu.
+options=('!lto')
+
 provides=('pmusic')
-conflicts=('pmusic' 'pmusic-bin')
+conflicts=('pmusic' 'pmusic-bin' 'pmusic-git')
 
 pkgver() {
   cd "$pkgname"
