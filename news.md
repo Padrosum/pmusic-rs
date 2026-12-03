@@ -1,5 +1,33 @@
 # Değişiklik günlüğü
 
+## 2026-12-03 — Yeni arayüz (Faz 2)
+
+- **Sekmeler:** Kütüphane, Kuyruk ve İstatistik ayrı görünümler; `1`–`3` ya da
+  `:view` ile geçilir. Çalma listeleri `:playlist`, arama `/` katmanı olarak
+  kaldı; ayrı sekme açılmadı, panel kalabalığı azaldı.
+- **Mini oynatıcı ve durum satırı:** Alt kısımda kalıcı oynatma çubuğu (parça,
+  ilerleme, ses, tekrar); bildirimler ve hatalar tek satırda, hatalar çözüm
+  önerisiyle.
+- **Bulanık arama:** `/` alt dizi eşleştirmesiyle süzer; birebir ve kelime
+  başı eşleşmeler öne çıkar, Türkçe harfler doğru karşılaştırılır.
+- **Komut paleti:** `:` yazarken eşleşen komutlar özetleriyle listelenir;
+  `Tab` tamamlama, `↑`/`↓` kalıcı geçmiş.
+- **Yardım:** `?` ekranı yazarak süzülür ve yeniden atanmış tuşları gösterir.
+- **Temalar:** `:theme koyu|acik|kontrast|16renk|renksiz|lua`; `NO_COLOR`
+  desteği; `:ascii on` ile yalnız ASCII çerçeve ve simgeler.
+- **Kısayol ataması:** `~/.config/pmusic/ui.json` içinde eylem adıyla
+  (`"next": "n,ctrl+n"`). Bozuk dosya ezilmez, uyarıyla varsayılana düşülür.
+- **Albüm paneli** `i` ya da `:album` ile kapatılabilir; kapalıyken kapak işi
+  yapılmaz.
+- **Sanallaştırılmış listeler:** Yalnız görünür satırlar üretilir (Faz 1.1'in
+  son maddesi). İlk kare 4k parçada 3,8 → 2,7 ms, 50k parçada 43 → 32,6 ms.
+  Boşta uyanma 0, çalarken CPU %0,7.
+- **Görsel testler:** 80×24 (Unicode ve ASCII), 100×30, 120×34, 160×40,
+  kuyruk ve çalma ekranları için `src/snapshots/` altında metin snapshot'ları.
+- **Geçiş notu:** Mevcut kısayolların hiçbiri değişmedi. Yeni tuşlar: `1`,
+  `2`, `3` (sekmeler) ve `i` (albüm paneli). Bunları kullanan Lua
+  eklentileri `ui.json` ile başka tuşa taşınabilir.
+
 ## 2026-12-02 — Ölçüm altyapısı ve sürüm hazırlığı
 
 - Yeni komut: `pmusic bench [--tracks 1000,10000,50000] [--size 120x34]

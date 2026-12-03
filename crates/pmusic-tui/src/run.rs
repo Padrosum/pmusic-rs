@@ -19,8 +19,9 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 
 use crate::app::{App, Panel};
-use crate::keys::{self, Action};
+use crate::keys::Action;
 use crate::render;
+use crate::ui::View;
 use crate::wake::LoopEvent;
 
 /// pmusic'i verilen dizinle çalıştırır.
@@ -242,16 +243,6 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    if app.stats_view.is_some() {
-        match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => app.close_stats(),
-            KeyCode::Up | KeyCode::Char('k') => app.stats_scroll(-1),
-            KeyCode::Down | KeyCode::Char('j') => app.stats_scroll(1),
-            _ => {}
-        }
-        return;
-    }
-
     if app.command_help.is_some() {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => app.close_command_help(),
@@ -274,28 +265,98 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    if app.show_queue {
+    if app.show_help {
+        // Yazılan metin yardımı süzer; boşken `?` ya da `q` eskisi gibi kapatır.
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('u') => app.close_queue(),
-            KeyCode::Char('j') | KeyCode::Down => app.queue_move_cursor(1),
-            KeyCode::Char('k') | KeyCode::Up => app.queue_move_cursor(-1),
-            KeyCode::Char('J') => app.queue_reorder(1),
-            KeyCode::Char('K') => app.queue_reorder(-1),
-            KeyCode::Enter => app.queue_play_selected(),
-            KeyCode::Char('c') => app.queue_clear(),
+            KeyCode::Esc => app.close_help(),
+            KeyCode::Char('?' | 'q') if app.help_filter.is_empty() => app.close_help(),
+            KeyCode::Backspace => {
+                app.help_filter.pop();
+                app.help_scroll = 0;
+            }
+            KeyCode::Up => app.help_scroll = app.help_scroll.saturating_sub(1),
+            KeyCode::Down => app.help_scroll += 1,
+            KeyCode::PageUp => app.help_scroll = app.help_scroll.saturating_sub(10),
+            KeyCode::PageDown => app.help_scroll += 10,
+            KeyCode::Char(ch) if !key.modifiers.contains(event::KeyModifiers::CONTROL) => {
+                app.help_filter.push(ch);
+                app.help_scroll = 0;
+            }
             _ => {}
         }
         return;
     }
 
-    if app.show_help {
-        if matches!(
-            key.code,
-            KeyCode::Char('?') | KeyCode::Char('q') | KeyCode::Esc
-        ) {
-            app.show_help = false;
+    // Kuyruk ve istatistik sekmeleri kendi tuşlarını önce işler; kalanlar
+    // (oynatma, ses, sekme geçişi) genel kısayollara düşer.
+    if app.show_queue && app.stats_view.is_none() {
+        let handled = match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('u') => {
+                app.close_queue();
+                true
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                app.queue_move_cursor(1);
+                true
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                app.queue_move_cursor(-1);
+                true
+            }
+            KeyCode::Char('J') => {
+                app.queue_reorder(1);
+                true
+            }
+            KeyCode::Char('K') => {
+                app.queue_reorder(-1);
+                true
+            }
+            KeyCode::Enter => {
+                app.queue_play_selected();
+                true
+            }
+            KeyCode::Char('c') => {
+                app.queue_clear();
+                true
+            }
+            KeyCode::Char('x') | KeyCode::Delete => {
+                app.queue_remove_selected();
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            return;
         }
-        return;
+    }
+
+    if app.stats_view.is_some() {
+        let handled = match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                app.close_stats();
+                true
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                app.stats_scroll(-1);
+                true
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                app.stats_scroll(1);
+                true
+            }
+            KeyCode::Left | KeyCode::Char('h') => {
+                app.stats_cycle_period(-1);
+                true
+            }
+            KeyCode::Right | KeyCode::Char('l') | KeyCode::Tab => {
+                app.stats_cycle_period(1);
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            return;
+        }
     }
 
     let key_name = key_name(key);
@@ -320,7 +381,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
-    let Some(action) = keys::action_for(key) else {
+    let Some(action) = app.keymap.action_for(key) else {
         return;
     };
     match action {
@@ -341,7 +402,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         Action::SeekFwd5 => app.seek(5, false),
         Action::SeekBack30 => app.seek(30, true),
         Action::SeekFwd30 => app.seek(30, false),
-        Action::Help => app.show_help = true,
+        Action::Help => app.open_help(),
         Action::Queue => app.open_queue(),
         Action::Enqueue => app.enqueue_selected(),
         Action::Search => app.open_search(),
@@ -351,6 +412,10 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         Action::Blackjack => app.open_blackjack(),
         Action::Store => app.open_store(),
         Action::OpenCommand => app.open_command(),
+        Action::ViewLibrary => app.set_view(View::Library),
+        Action::ViewQueue => app.set_view(View::Queue),
+        Action::ViewStats => app.set_view(View::Stats),
+        Action::ToggleAlbum => app.toggle_album_panel(),
     }
 }
 
@@ -396,12 +461,19 @@ fn dispatch_lua_action(app: &mut App, action: &str) {
 
 fn handle_mouse(app: &mut App, mouse: MouseEvent, area: Rect) {
     match mouse.kind {
-        MouseEventKind::ScrollUp => app.move_up(),
-        MouseEventKind::ScrollDown => app.move_down(),
-        MouseEventKind::Down(MouseButton::Left) => {
-            let areas = render::layout(area);
-            if click_row(areas.folders, mouse.column, mouse.row).is_some() {
-                let row = click_row(areas.folders, mouse.column, mouse.row).unwrap();
+        MouseEventKind::ScrollUp => match app.current_view() {
+            View::Queue => app.queue_move_cursor(-1),
+            View::Stats => app.stats_scroll(-1),
+            View::Library => app.move_up(),
+        },
+        MouseEventKind::ScrollDown => match app.current_view() {
+            View::Queue => app.queue_move_cursor(1),
+            View::Stats => app.stats_scroll(1),
+            View::Library => app.move_down(),
+        },
+        MouseEventKind::Down(MouseButton::Left) if app.current_view() == View::Library => {
+            let areas = render::layout_with(area, app.prefs.album_panel);
+            if let Some(row) = click_row(areas.folders, mouse.column, mouse.row) {
                 let index = app.folder_state.offset() + row;
                 if index < app.left_len() {
                     app.left_cursor = index;
@@ -424,20 +496,12 @@ fn handle_mouse(app: &mut App, mouse: MouseEvent, area: Rect) {
     }
 }
 
-/// Tıklamanın liste içindeki satırını verir; kenarlık ve başlık dışındaysa `None`.
+/// Tıklamanın liste içindeki satırını verir; liste dışındaysa `None`.
 fn click_row(area: Rect, x: u16, y: u16) -> Option<usize> {
-    if area.width < 3 || area.height < 3 {
+    if x < area.x || x >= area.x + area.width || y < area.y || y >= area.y + area.height {
         return None;
     }
-    let inner_x = area.x + 1;
-    let inner_y = area.y + 1;
-    if x < inner_x || x >= area.x + area.width - 1 {
-        return None;
-    }
-    if y < inner_y || y >= area.y + area.height - 1 {
-        return None;
-    }
-    Some((y - inner_y) as usize)
+    Some((y - area.y) as usize)
 }
 
 #[cfg(test)]
@@ -445,14 +509,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn click_row_respects_borders() {
-        let area = Rect::new(0, 1, 30, 10);
-        assert_eq!(click_row(area, 0, 1), None, "sol kenarlık");
-        assert_eq!(click_row(area, 5, 1), None, "üst kenarlık");
-        assert_eq!(click_row(area, 5, 2), Some(0));
-        assert_eq!(click_row(area, 5, 3), Some(1));
-        assert_eq!(click_row(area, 5, 10), None, "alt kenarlık");
-        assert_eq!(click_row(area, 29, 3), None, "sağ kenarlık");
+    fn click_row_maps_inside_list_only() {
+        let area = Rect::new(2, 3, 30, 10);
+        assert_eq!(click_row(area, 1, 3), None, "solda dışarıda");
+        assert_eq!(click_row(area, 5, 2), None, "başlık satırı");
+        assert_eq!(click_row(area, 5, 3), Some(0));
+        assert_eq!(click_row(area, 5, 4), Some(1));
+        assert_eq!(click_row(area, 5, 13), None, "altta dışarıda");
+        assert_eq!(click_row(area, 32, 4), None, "sağda dışarıda");
     }
 
     #[test]

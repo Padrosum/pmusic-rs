@@ -1,0 +1,24 @@
+ # pmusic   1 Kütüphane   2 Kuyruk   3 İstatistik                       2 parça
+ Klasörler          2 | Jazz                                                  1
+ > Jazz             1 |   1   So What
+   Rock             1 |
+                      |
+                      |
+                      |
+                      |
+                      |
+                      |
+                      |
+                      |
+                      |
+                      |
+                      |
+                      |
+                      |
+                      |
+                      |
+                      |
+--------------------------------------------------------------------------------
+ x parça seç, enter ile çal                                                100%
+
+ enter aç | l parçalar | a kuyruğa | / ara | : komut | ? yardım

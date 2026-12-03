@@ -96,7 +96,9 @@ pmusic catalog /yol/Müzik [--force]
 | `c` | Kapak görünümü |
 | `b` | Blackjack |
 | `:` | Komut satırı |
-| `?` | Kısayol yardımı |
+| `1` / `2` / `3` | Kütüphane / Kuyruk / İstatistik sekmesi |
+| `i` | Albüm/kapak panelini aç/kapat |
+| `?` | Aranabilir kısayol yardımı |
 | `Ctrl+r` | Lua yapılandırmasını yeniden yükle |
 | `q` / `Ctrl+c` | Çık |
 
@@ -105,15 +107,41 @@ Fareyle satıra tıklayarak seçebilir, seçili satıra tekrar tıklayarak
 
 ## Arayüz
 
-Yerleşim terminal boyutuna uyar: 110 kolon ve üzerinde sağda albüm paneli
-açılır; dar terminallerde yalnız iki panel ve tek satırlık oynatma kutusu kalır.
-Liste satırlarındaki numara, sanatçı ve süre kolonları sığdıkça görünür.
+Ekran üç sekmeye ayrılır: **Kütüphane**, **Kuyruk** ve **İstatistik**
+(`1`–`3` ya da `:view`). Üstte sekme satırı, altta kalıcı mini oynatıcı
+(parça, ilerleme, ses, tekrar) ve odağa göre değişen kısayol satırı durur.
+Bildirimler ve hatalar tek durum satırında toplanır; hatalar çözüm önerisiyle
+gösterilir.
+
+Yerleşim terminal boyutuna uyar: 80×24'te tam kullanılabilir; genişlik
+arttıkça numara, sanatçı ve süre kolonları, 110 kolon ve üzerinde sağda albüm
+paneli eklenir. Listeler yalnız görünür satırları üretir, 50k parçada da
+kaydırma akıcı kalır. `/` bulanık arama açar (`swt` → "So What"), `?`
+yardımında da yazarak süzebilirsin.
 
 Etiketler ve süreler ilk kareyi bekletmeden, görünür liste için arka planda
 okunur; hazır olana kadar satırlar yalnız dosya adıyla çizilir. Albüm paneli
 kapağı `chafa` varsa gömülü/klasör görselinden hazırlanır, yoksa albüm baş
-harfleriyle sade bir yer tutucu gösterilir. Kapak hiçbir zaman ağdan indirilmez;
+harfleriyle sade bir yer tutucu gösterilir. Panel `i` ile kapatılabilir;
+kapalıyken kapak işi hiç yapılmaz. Kapak hiçbir zaman ağdan indirilmez;
 iTunes araması yalnız `c` ile açılan kapak görünümünde yapılır.
+
+### Tema, ASCII ve kısayol ayarları
+
+- `:theme koyu|acik|kontrast|16renk|renksiz|lua`: hazır temalar. `lua`,
+  `theme.lua` dosyanı kullanır (varsayılan).
+- `:ascii on|off`: Unicode çizgi ve simgeler yerine yalnız ASCII.
+- `NO_COLOR` ortam değişkeni tanımlıysa renk kullanılmaz.
+- Tercihler `~/.config/pmusic/ui.json` dosyasına yazılır (Go sürümünün
+  `config.json`'una dokunulmaz). Kısayollar aynı dosyada eylem adıyla yeniden
+  atanabilir; birden çok tuş virgülle ayrılır:
+
+```json
+{ "theme": "kontrast", "keys": { "next": "n,ctrl+n", "queue": "U" } }
+```
+
+Eylem adları `?` yardım ekranında görünür. Bozuk bir `ui.json` ezilmez;
+varsayılanlarla açılır ve uyarı gösterilir.
 
 ## Komutlar
 
@@ -129,6 +157,8 @@ Komut satırında `Tab` tamamlama, `↑` / `↓` kalıcı geçmiş içindir.
 :online <sorgu>           :download <sorgu|URL> [-f klasör]
 :stats [today|week|all|artist <ad>]
 :reload lua|library       :history     :art       :quit
+:view library|queue|stats :theme <ad>  :ascii on|off
+:album on|off
 ```
 
 ## İsteğe bağlı araçlar

@@ -1,0 +1,24 @@
+ ♪ pmusic   1 Kütüphane   2 Kuyruk   3 İstatistik                       2 parça
+ Kuyruk                                                                       0
+ kuyruk boş — kütüphanede a ile ekle
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+ ■ parça seç, enter ile çal                                                100%
+
+ j/k seç · J/K taşı · enter çal · x çıkar · c temizle · boşluk duraklat

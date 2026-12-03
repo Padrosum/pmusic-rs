@@ -16,6 +16,7 @@ pub mod probe;
 pub mod render;
 pub mod run;
 pub mod theme;
+pub mod ui;
 pub mod wake;
 
 pub use app::{App, Panel};

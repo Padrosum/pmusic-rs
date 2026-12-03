@@ -1,15 +1,23 @@
-//! Çizim: iki panel, albüm paneli, oynatma kutusu, durum çubuğu ve overlay'ler.
+//! Çizim: sekme satırı, görünüm gövdesi, mini oynatıcı, durum satırı ve
+//! üst katmanlar.
 //!
-//! Yerleşim `layout` ile tek yerde tanımlı; fare isabet testi de aynı
-//! dikdörtgenleri kullanır. Satırlar hedef genişliğe tamamlanır, böylece
-//! seçim vurgusu tüm satırı kaplar ve sütunlar hizalı kalır.
+//! Tasarım ilkeleri (`ROADMAP.md` Faz 2):
+//! - İçerik önce: panel kutuları yok; bölümler tek çizgiyle ayrılır.
+//! - Tek odak: etkin bölümün başlığı vurgulu, seçili satır tam genişlikte.
+//! - Kademeli ayrıntı: sütunlar ve albüm paneli genişlik arttıkça eklenir.
+//! - Listeler sanaldır: yalnız ekranda görünen satırlar üretilir; 50k
+//!   parçalık klasörde de kare maliyeti görünür satır sayısıyla orantılıdır.
+//! - ASCII ve renksiz kiplerde de okunaklı (`ui::Glyphs`, `Styles`).
+//!
+//! Yerleşim `layout` ile tek yerde tanımlı; fare isabet testi aynı
+//! dikdörtgenleri kullanır.
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
+use ratatui::style::Style;
+use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, BorderType, Borders, Clear, List, ListItem, Padding, Paragraph, Wrap,
-};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, ListState, Padding, Paragraph, Wrap};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use pmusic_audio::State;
@@ -17,66 +25,106 @@ use pmusic_core::Track;
 use pmusic_core::meta::TrackInfo;
 
 use crate::app::{App, Panel};
+use crate::keys::Action;
+use crate::ui::{Glyphs, View, fuzzy_score};
 
 /// Albüm panelinin açıldığı en düşük terminal genişliği.
 pub const WIDE_MIN: u16 = 110;
 
-#[derive(Clone, Copy, Debug)]
+/// ASCII çerçeve: `+--+` ve `|`.
+const ASCII_BORDER: border::Set = border::Set {
+    top_left: "+",
+    top_right: "+",
+    bottom_left: "+",
+    bottom_right: "+",
+    vertical_left: "|",
+    vertical_right: "|",
+    horizontal_top: "-",
+    horizontal_bottom: "-",
+};
+
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Areas {
+    /// Sekme satırı.
     pub header: Rect,
+    /// Kenar çubuğu başlığı ve liste satırları (başlık hariç).
     pub folders: Rect,
+    /// Parça listesi satırları (sütun başlığı hariç).
     pub tracks: Rect,
     pub album: Option<Rect>,
+    /// Mini oynatıcı.
     pub now: Rect,
+    /// Durum satırı.
     pub footer: Rect,
+    /// Görünüm gövdesinin tamamı (kuyruk ve istatistik bunu kullanır).
+    pub body: Rect,
 }
 
-/// Ana yerleşim; çizim ve fare olayları bunu paylaşır.
-pub fn layout(area: Rect) -> Areas {
-    let now_height: u16 = if area.height >= 16 {
-        4
-    } else if area.height >= 10 {
+/// Mini oynatıcının yüksekliği: yüksek terminalde iki satır, kısa
+/// terminalde bir satır, çok kısada hiç.
+fn player_height(height: u16) -> u16 {
+    if height >= 12 {
         2
+    } else if height >= 6 {
+        1
     } else {
         0
-    };
+    }
+}
+
+/// Ana yerleşim (albüm paneli açık sayılır); çizim ve fare olayları bunu
+/// paylaşır.
+pub fn layout(area: Rect) -> Areas {
+    layout_with(area, true)
+}
+
+pub fn layout_with(area: Rect, album_panel: bool) -> Areas {
+    let player = player_height(area.height);
+    let rule = u16::from(area.height >= 16);
     let vertical = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Min(3),
-        Constraint::Length(now_height),
-        Constraint::Length(1),
+        Constraint::Length(u16::from(area.height >= 3)),
+        Constraint::Min(1),
+        Constraint::Length(rule),
+        Constraint::Length(player),
+        Constraint::Length(u16::from(area.height >= 2)),
     ])
     .split(area);
+    let body = vertical[1];
 
-    let folder_width = ((area.width as u32 * 30) / 100).clamp(12, 46) as u16;
-    let wide = area.width >= WIDE_MIN && vertical[1].height >= 12;
+    let sidebar_width = ((area.width as u32 * 28) / 100).clamp(10, 40) as u16;
+    let wide = album_panel && area.width >= WIDE_MIN && body.height >= 12;
     let album_width = if wide {
         ((area.width as u32 * 26) / 100).clamp(28, 40) as u16
     } else {
         0
     };
+    let columns = Layout::horizontal([
+        Constraint::Length(sidebar_width),
+        Constraint::Length(1),
+        Constraint::Min(10),
+        Constraint::Length(u16::from(wide)),
+        Constraint::Length(album_width),
+    ])
+    .split(body);
 
-    let body = if album_width > 0 {
-        let split = Layout::horizontal([
-            Constraint::Length(folder_width),
-            Constraint::Min(24),
-            Constraint::Length(album_width),
-        ])
-        .split(vertical[1]);
-        (split[0], split[1], Some(split[2]))
-    } else {
-        let split = Layout::horizontal([Constraint::Length(folder_width), Constraint::Min(12)])
-            .split(vertical[1]);
-        (split[0], split[1], None)
+    // Liste başlıkları için birer satır.
+    let below_title = |rect: Rect| Rect {
+        y: rect.y.saturating_add(1).min(rect.y + rect.height),
+        height: rect.height.saturating_sub(1),
+        ..rect
     };
-
     Areas {
         header: vertical[0],
-        folders: body.0,
-        tracks: body.1,
-        album: body.2,
-        now: vertical[2],
-        footer: vertical[3],
+        folders: below_title(columns[0]),
+        tracks: below_title(columns[2]),
+        album: wide.then_some(columns[4]),
+        now: Rect {
+            y: vertical[3].y,
+            height: vertical[3].height,
+            ..vertical[3]
+        },
+        footer: vertical[4],
+        body,
     }
 }
 
@@ -86,20 +134,41 @@ pub fn format_duration(seconds: u64) -> String {
 }
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let areas = layout(frame.area());
-    app.art_target = areas.album.map(album_art_size);
+    let full = frame.area();
+    frame.render_widget(Block::default().style(app.styles.panel), full);
+    let areas = layout_with(full, app.prefs.album_panel);
+    app.art_target = match app.current_view() {
+        View::Library => areas.album.map(album_art_size),
+        _ => None,
+    };
 
-    draw_header(frame, app, areas.header);
-    draw_folders(frame, app, areas.folders);
-    draw_tracks(frame, app, areas.tracks);
-    if let Some(album) = areas.album {
-        draw_album(frame, app, album);
+    draw_tabs(frame, app, areas.header);
+    match app.current_view() {
+        View::Library => {
+            draw_sidebar(frame, app, &areas);
+            draw_vrule(
+                frame,
+                app,
+                areas.body,
+                areas.folders.x + areas.folders.width,
+            );
+            draw_tracks(frame, app, &areas);
+            if let Some(album) = areas.album {
+                draw_vrule(frame, app, areas.body, album.x.saturating_sub(1));
+                draw_album(frame, app, album);
+            }
+        }
+        View::Queue => draw_queue_view(frame, app, areas.body),
+        View::Stats => draw_stats_view(frame, app, areas.body),
     }
-    draw_now_playing(frame, app, areas.now);
-    draw_footer(frame, app, areas.footer);
+    if areas.body.y + areas.body.height < areas.now.y {
+        draw_hrule(frame, app, areas.body.y + areas.body.height, full);
+    }
+    draw_player(frame, app, areas.now);
+    draw_status(frame, app, areas.footer);
 
-    if app.show_queue {
-        draw_queue(frame, app);
+    if app.command_active {
+        draw_command_palette(frame, app, areas.footer);
     }
     if app.show_help {
         draw_help(frame, app);
@@ -119,9 +188,6 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.show_store {
         draw_store(frame, app);
     }
-    if app.stats_view.is_some() {
-        draw_stats(frame, app);
-    }
 }
 
 // ---- metin yardımcıları -------------------------------------------------
@@ -132,6 +198,10 @@ fn width(text: &str) -> usize {
 
 /// Metni `max` sütuna sığdırır; taşarsa sonuna `…` koyar.
 fn fit(text: &str, max: usize) -> String {
+    fit_with(text, max, "…")
+}
+
+fn fit_with(text: &str, max: usize, ellipsis: &str) -> String {
     if max == 0 {
         return String::new();
     }
@@ -142,7 +212,7 @@ fn fit(text: &str, max: usize) -> String {
     let mut used = 0;
     for ch in text.chars() {
         let ch_width = UnicodeWidthChar::width(ch).unwrap_or(0);
-        if used + ch_width + 1 > max {
+        if used + ch_width + width(ellipsis) > max {
             break;
         }
         out.push(ch);
@@ -151,7 +221,7 @@ fn fit(text: &str, max: usize) -> String {
     while out.ends_with(' ') {
         out.pop();
     }
-    out.push('…');
+    out.push_str(ellipsis);
     out
 }
 
@@ -185,6 +255,7 @@ fn fit_pad_start(text: &str, max: usize) -> String {
 }
 
 /// Sol ve sağ grupları aynı satırda, aradaki boşluğu doldurarak birleştirir.
+/// Sığmazsa sağ grup düşer.
 fn spread(left: Vec<Span<'static>>, right: Vec<Span<'static>>, max: usize) -> Line<'static> {
     let left_width: usize = left.iter().map(|span| width(&span.content)).sum();
     let right_width: usize = right.iter().map(|span| width(&span.content)).sum();
@@ -206,64 +277,132 @@ fn inset(area: Rect, horizontal: u16, vertical: u16) -> Rect {
     }
 }
 
-fn panel_block(app: &App, active: bool) -> Block<'static> {
-    Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(if active {
-            app.styles.panel_active
-        } else {
-            app.styles.panel_border
-        })
-        .style(app.styles.panel)
-        .padding(Padding::horizontal(1))
+fn row(area: Rect, offset: u16) -> Rect {
+    Rect {
+        y: area.y + offset,
+        height: 1,
+        ..area
+    }
 }
 
-/// Panelin üst kenarına başlık ve sağa hizalı sayaç yazar.
-fn draw_titles(frame: &mut Frame, app: &App, area: Rect, left: &str, right: &str) {
-    if area.width < 6 || area.height == 0 {
+/// Seçimi görünür tutan kaydırma ofseti. Mevcut ofset seçimi gösteriyorsa
+/// korunur; böylece liste her tuşta zıplamaz.
+pub fn scroll_offset(len: usize, selected: usize, height: usize, current: usize) -> usize {
+    if height == 0 || len <= height {
+        return 0;
+    }
+    let max_offset = len - height;
+    let mut offset = current.min(max_offset);
+    if selected < offset {
+        offset = selected;
+    } else if selected >= offset + height {
+        offset = selected + 1 - height;
+    }
+    offset.min(max_offset)
+}
+
+/// Sanal liste: yalnız görünen pencereyi çizer ve ofseti durum nesnesine
+/// yazar (fare isabet testi oradan okur).
+fn draw_virtual<F>(
+    frame: &mut Frame,
+    area: Rect,
+    state: &mut ListState,
+    len: usize,
+    selected: usize,
+    mut line_at: F,
+) where
+    F: FnMut(usize) -> Line<'static>,
+{
+    let height = area.height as usize;
+    let offset = scroll_offset(len, selected, height, state.offset());
+    *state.offset_mut() = offset;
+    state.select(Some(selected));
+    let end = (offset + height).min(len);
+    let lines: Vec<Line> = (offset..end).map(&mut line_at).collect();
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_vrule(frame: &mut Frame, app: &App, body: Rect, x: u16) {
+    if x >= body.x + body.width {
         return;
     }
-    let label = fit(&format!(" {left} "), area.width as usize - 4);
-    let label_width = width(&label) as u16;
     let buffer = frame.buffer_mut();
-    buffer.set_string(area.x + 2, area.y, &label, app.styles.title);
-
-    if right.is_empty() {
-        return;
-    }
-    let text = format!(" {right} ");
-    let text_width = width(&text) as u16;
-    if text_width + 6 <= area.width {
-        let x = area.x + area.width - 1 - text_width;
-        if x > area.x + 2 + label_width {
-            buffer.set_string(x, area.y, &text, app.styles.header_meta);
-        }
+    for y in body.y..body.y + body.height {
+        buffer.set_string(x, y, app.glyphs.vrule, app.styles.panel_border);
     }
 }
 
-// ---- başlık -------------------------------------------------------------
+fn draw_hrule(frame: &mut Frame, app: &App, y: u16, full: Rect) {
+    let line = app.glyphs.rule.repeat(full.width as usize);
+    frame
+        .buffer_mut()
+        .set_string(full.x, y, line, app.styles.panel_border);
+}
 
-fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
+/// Bölüm başlığı: etkin bölümde vurgulu, sağda sayaç.
+fn section_title(app: &App, area: Rect, title: &str, count: &str, active: bool) -> Line<'static> {
+    let style = if active {
+        app.styles.title
+    } else {
+        app.styles.dim
+    };
+    spread(
+        vec![Span::styled(fit(title, area.width as usize), style)],
+        vec![Span::styled(count.to_string(), app.styles.dim)],
+        area.width as usize,
+    )
+}
+
+/// Bir eylemin ilk tuşu (ipuçlarında yeniden atanmış tuşu göstermek için).
+fn key_of(app: &App, action: Action) -> String {
+    let label = app.keymap.label(action);
+    label.split(" / ").next().unwrap_or_default().to_string()
+}
+
+fn overlay_block(app: &App) -> Block<'static> {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(app.styles.panel_active)
+        .style(app.styles.panel)
+        .padding(Padding::horizontal(1));
+    if app.glyphs.rounded {
+        block.border_type(BorderType::Rounded)
+    } else {
+        block.border_set(ASCII_BORDER)
+    }
+}
+
+// ---- sekme satırı -------------------------------------------------------
+
+fn draw_tabs(frame: &mut Frame, app: &App, area: Rect) {
     if area.height == 0 {
         return;
     }
     let styles = &app.styles;
-    let mut left = vec![Span::styled(" ♪ pmusic ", styles.brand)];
-    if area.width >= 44 {
-        left.push(Span::styled(
-            format!("  {}", app.breadcrumb()),
-            styles.accent,
-        ));
+    let current = app.current_view();
+    let mut left = vec![Span::styled(
+        format!(" {} pmusic ", app.glyphs.brand),
+        styles.brand,
+    )];
+    let compact = area.width < 60;
+    for view in View::ALL {
+        let label = if compact {
+            format!(" {} ", view.number())
+        } else {
+            format!(" {} {} ", view.number(), view.label())
+        };
+        let style = if view == current {
+            styles.selected
+        } else {
+            styles.dim
+        };
+        left.push(Span::raw(" "));
+        left.push(Span::styled(label, style));
     }
     let mut right = Vec::new();
-    if area.width >= 72 {
+    if area.width >= 80 {
         right.push(Span::styled(
-            format!(
-                "{} collections · {} tracks ",
-                app.folders.len(),
-                app.track_count()
-            ),
+            format!("{} parça ", app.track_count()),
             styles.dim,
         ));
     }
@@ -273,181 +412,230 @@ fn draw_header(frame: &mut Frame, app: &App, area: Rect) {
     );
 }
 
-// ---- koleksiyonlar ------------------------------------------------------
+// ---- kütüphane: kenar çubuğu --------------------------------------------
 
-fn draw_folders(frame: &mut Frame, app: &mut App, area: Rect) {
+fn draw_sidebar(frame: &mut Frame, app: &mut App, areas: &Areas) {
+    let area = areas.folders;
+    if area.width < 4 {
+        return;
+    }
+    let title_area = Rect {
+        y: area.y.saturating_sub(1),
+        height: 1,
+        ..area
+    };
+    let active = app.focused == Panel::Folders && !app.search_active;
+    let title = section_title(
+        app,
+        title_area,
+        " Klasörler",
+        &format!("{} ", app.folders.len()),
+        active,
+    );
+    frame.render_widget(Paragraph::new(title), title_area);
+    if area.height == 0 {
+        return;
+    }
+
     let styles = app.styles.clone();
-    let active = app.focused == Panel::Folders;
-    let inner = area.width.saturating_sub(4) as usize;
+    let glyphs = app.glyphs;
     let playlists = app.playlist_names();
-    let mut items: Vec<ListItem> = Vec::new();
+    let folder_count = app.folders.len();
+    let total = folder_count + playlists.len();
+    // Sağdaki ayraçla arada bir boşluk kalsın.
+    let inner = area.width.saturating_sub(1) as usize;
+    if total == 0 {
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                fit(" müzik yok — :reload library", inner),
+                styles.dim,
+            )),
+            row(area, 0),
+        );
+        return;
+    }
 
-    let total = app.folders.len() + playlists.len();
-    for index in 0..total {
-        let selected = index == app.left_cursor;
-        let (name, count, playlist) = if index < app.folders.len() {
-            let folder = &app.folders[index];
-            (folder.name.clone(), folder.tracks.len().to_string(), false)
+    let rows: Vec<(String, String, bool)> = (0..total)
+        .map(|index| {
+            if index < folder_count {
+                let folder = &app.folders[index];
+                (folder.name.clone(), folder.tracks.len().to_string(), false)
+            } else {
+                (playlists[index - folder_count].clone(), String::new(), true)
+            }
+        })
+        .collect();
+    let cursor = app.left_cursor.min(total - 1);
+    let selected_folder = app.folder_idx;
+    let showing_playlist = app.catalog_view.is_some();
+    draw_virtual(frame, area, &mut app.folder_state, total, cursor, |index| {
+        let (name, count, playlist) = &rows[index];
+        let selected = index == cursor;
+        let open = if *playlist {
+            showing_playlist && index == cursor
         } else {
-            (
-                playlists[index - app.folders.len()].clone(),
-                String::new(),
-                true,
-            )
+            !showing_playlist && index == selected_folder
         };
-
-        let base = if selected {
+        let base = if selected && active {
             styles.selected
+        } else if open {
+            styles.accent
+        } else if *playlist {
+            styles.key
         } else {
             styles.normal
         };
-        let dim = if selected {
-            styles.selected
+        let marker = if selected {
+            format!("{} ", glyphs.marker)
+        } else if *playlist {
+            if glyphs.rounded { "♫ " } else { "* " }.to_string()
         } else {
-            styles.dim
+            "  ".to_string()
         };
-        let marker_style = if selected {
-            styles.selected
-        } else {
-            styles.accent
-        };
-        let marker = if selected { "› " } else { "  " };
-        let count_width = if count.is_empty() {
-            0
-        } else {
-            count.len().max(2) + 1
-        };
-        let name_width = inner.saturating_sub(2 + count_width);
+        let count_width = if count.is_empty() { 0 } else { count.len() + 1 };
+        let name_width = inner.saturating_sub(1 + width(&marker) + count_width);
         let mut spans = vec![
-            Span::styled(marker.to_string(), marker_style),
-            Span::styled(
-                fit_pad(&name, name_width),
-                if playlist && !selected {
-                    styles.key
-                } else {
-                    base
-                },
-            ),
+            Span::styled(" ".to_string(), base),
+            Span::styled(marker, base),
+            Span::styled(fit_pad(name, name_width), base),
         ];
         if count_width > 0 {
-            spans.push(Span::styled(fit_pad_start(&count, count_width), dim));
+            let count_style = if selected && active {
+                styles.selected
+            } else {
+                styles.dim
+            };
+            spans.push(Span::styled(fit_pad_start(count, count_width), count_style));
         }
-        items.push(ListItem::new(Line::from(spans)));
-    }
-
-    if items.is_empty() {
-        items.push(ListItem::new(Line::from(Span::styled(
-            fit_pad("müzik klasörü yok — :reload library", inner),
-            styles.dim,
-        ))));
-    }
-
-    let block = panel_block(app, active);
-    let inner_area = block.inner(area);
-    frame.render_widget(block, area);
-    draw_titles(
-        frame,
-        app,
-        area,
-        "COLLECTIONS",
-        &format!("{:02}", app.folders.len()),
-    );
-
-    app.folder_state.select(Some(app.left_cursor));
-    let list = List::new(items);
-    frame.render_stateful_widget(list, inner_area, &mut app.folder_state);
+        Line::from(spans)
+    });
 }
 
-// ---- parçalar -----------------------------------------------------------
+// ---- kütüphane: parça listesi -------------------------------------------
 
-fn draw_tracks(frame: &mut Frame, app: &mut App, area: Rect) {
+/// Parça listesinin sütun genişlikleri.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TrackColumns {
+    number: usize,
+    marker: usize,
+    title: usize,
+    artist: usize,
+    duration: usize,
+}
+
+fn track_columns(inner: usize) -> TrackColumns {
+    let number = if inner >= 30 { 4 } else { 0 };
+    let marker = 2;
+    let duration = if inner >= 36 { 6 } else { 0 };
+    let artist = if inner >= 50 {
+        (inner / 4).clamp(10, 24)
+    } else {
+        0
+    };
+    TrackColumns {
+        number,
+        marker,
+        title: inner.saturating_sub(number + marker + artist + duration),
+        artist,
+        duration,
+    }
+}
+
+fn draw_tracks(frame: &mut Frame, app: &mut App, areas: &Areas) {
+    let area = areas.tracks;
+    if area.width < 4 {
+        return;
+    }
     let styles = app.styles.clone();
-    let active = app.focused == Panel::Tracks;
-    let inner = area.width.saturating_sub(4) as usize;
+    let glyphs = app.glyphs;
+    let active = app.focused == Panel::Tracks || app.search_active;
+    let inner = area.width.saturating_sub(1) as usize;
+    let columns = track_columns(inner);
+
+    let header_area = Rect {
+        y: area.y.saturating_sub(1),
+        height: 1,
+        ..area
+    };
+    let title = if app.search_active {
+        format!(" Arama · {}", app.search_input)
+    } else {
+        format!(" {}", app.view_title())
+    };
+    let count = app.current_tracks().len();
+    frame.render_widget(
+        Paragraph::new(section_title(
+            app,
+            header_area,
+            &title,
+            &format!("{count} "),
+            active,
+        )),
+        header_area,
+    );
+    if area.height == 0 {
+        return;
+    }
+
+    if count == 0 {
+        let message = if app.search_active {
+            "eşleşme yok — esc ile aramayı kapat"
+        } else {
+            "bu görünümde parça yok"
+        };
+        frame.render_widget(
+            Paragraph::new(Span::styled(fit(&format!(" {message}"), inner), styles.dim)),
+            row(area, 0),
+        );
+        return;
+    }
+
     let now_path = app.now_playing.as_ref().map(|track| track.path.clone());
-    let mut items: Vec<ListItem> = {
-        let tracks = app.current_tracks();
+    let selected = app.track_idx.min(count - 1);
+    let height = area.height as usize;
+    let offset = scroll_offset(count, selected, height, app.track_state.offset());
+    *app.track_state.offset_mut() = offset;
+    app.track_state.select(Some(selected));
+    let end = (offset + height).min(count);
+    let lines: Vec<Line> = {
+        let tracks = &app.current_tracks()[offset..end];
         tracks
             .iter()
             .enumerate()
-            .map(|(index, track)| {
+            .map(|(position, track)| {
+                let index = offset + position;
                 let is_now = now_path.as_ref() == Some(&track.path);
-                let selected = index == app.track_idx;
-                let info = app.track_info(&track.path);
-                ListItem::new(track_row(
-                    &styles, index, track, info, selected, is_now, inner,
-                ))
+                track_row(
+                    &styles,
+                    &glyphs,
+                    index,
+                    track,
+                    app.track_info(&track.path),
+                    index == selected && active,
+                    is_now,
+                    columns,
+                )
             })
             .collect()
     };
-
-    if items.is_empty() {
-        items.push(ListItem::new(Line::from(Span::styled(
-            fit_pad(
-                if app.search_active {
-                    "sonuç yok — esc ile aramayı kapat"
-                } else {
-                    "bu görünümde parça yok"
-                },
-                inner,
-            ),
-            styles.dim,
-        ))));
-    }
-
-    let block = panel_block(app, active);
-    let inner_area = block.inner(area);
-    frame.render_widget(block, area);
-    let title = format!("TRACKS · {}", app.view_title());
-    draw_titles(
-        frame,
-        app,
-        area,
-        &title,
-        &format!("{}", app.current_tracks().len()),
-    );
-
-    app.track_state.select(Some(app.track_idx));
-    let list = List::new(items);
-    frame.render_stateful_widget(list, inner_area, &mut app.track_state);
+    frame.render_widget(Paragraph::new(lines), area);
 }
 
 #[allow(clippy::too_many_arguments)]
 fn track_row(
     styles: &crate::theme::Styles,
+    glyphs: &Glyphs,
     index: usize,
     track: &Track,
     info: Option<&TrackInfo>,
     selected: bool,
     is_now: bool,
-    inner: usize,
+    columns: TrackColumns,
 ) -> Line<'static> {
-    let number_width = 5; // " 12  "
-    let marker_width = 2; // "▶ " / "  "
-
-    let show_duration = inner >= 36;
-    let show_artist = inner >= 46;
-    let duration_width = if show_duration { 6 } else { 0 };
-    let artist_width = if show_artist {
-        (inner / 4).clamp(9, 20)
-    } else {
-        0
+    let pick = |selected_style: Style, other: Style| {
+        if selected { selected_style } else { other }
     };
-    let title_width =
-        inner.saturating_sub(number_width + marker_width + artist_width + duration_width);
-
-    let dim = if selected {
-        styles.selected
-    } else {
-        styles.dim
-    };
-    let marker_style = if selected {
-        styles.selected
-    } else if is_now {
-        styles.now_playing
-    } else {
-        styles.accent
-    };
+    let dim = pick(styles.selected, styles.dim);
     let title_style = if selected {
         styles.selected
     } else if is_now {
@@ -455,7 +643,17 @@ fn track_row(
     } else {
         styles.normal
     };
+    let marker_style = if selected {
+        styles.selected
+    } else {
+        styles.now_playing
+    };
 
+    let title = info
+        .map(|info| info.meta.title.as_str())
+        .filter(|title| !title.is_empty())
+        .unwrap_or(&track.name)
+        .to_string();
     let duration = info
         .and_then(|info| info.duration)
         .map(|value| format_duration(value.as_secs()))
@@ -464,19 +662,26 @@ fn track_row(
         .map(|info| info.meta.artist.clone())
         .unwrap_or_default();
 
-    let mut spans = vec![
-        Span::styled(fit_pad(&format!("{:>3}", index + 1), number_width), dim),
-        Span::styled(
-            fit_pad(if is_now { "▶ " } else { "  " }, marker_width),
-            marker_style,
-        ),
-        Span::styled(fit_pad(&track.name, title_width), title_style),
-    ];
-    if artist_width > 0 {
-        spans.push(Span::styled(fit_pad(&artist, artist_width), dim));
+    let mut spans = vec![Span::styled(" ".to_string(), title_style)];
+    if columns.number > 0 {
+        spans.push(Span::styled(
+            fit_pad(&format!("{:>3}", index + 1), columns.number),
+            dim,
+        ));
     }
-    if duration_width > 0 {
-        spans.push(Span::styled(fit_pad_start(&duration, duration_width), dim));
+    spans.push(Span::styled(
+        fit_pad(if is_now { glyphs.now } else { "" }, columns.marker),
+        marker_style,
+    ));
+    spans.push(Span::styled(fit_pad(&title, columns.title), title_style));
+    if columns.artist > 0 {
+        spans.push(Span::styled(fit_pad(&artist, columns.artist), dim));
+    }
+    if columns.duration > 0 {
+        spans.push(Span::styled(
+            fit_pad_start(&duration, columns.duration),
+            dim,
+        ));
     }
     Line::from(spans)
 }
@@ -485,7 +690,7 @@ fn track_row(
 
 /// Kapak için ayrılan alan: panelin altındaki künyeye yer bırakır.
 fn album_art_size(area: Rect) -> (u16, u16) {
-    let inner = inset(area, 2, 1);
+    let inner = inset(area, 1, 1);
     let max_height = inner.height.saturating_sub(6);
     let height = ((inner.width as u32 * 55) / 100) as u16;
     (inner.width.max(1), height.max(1).min(max_height))
@@ -493,14 +698,17 @@ fn album_art_size(area: Rect) -> (u16, u16) {
 
 fn draw_album(frame: &mut Frame, app: &App, area: Rect) {
     let styles = app.styles.clone();
-    let inner = inset(area, 2, 1);
+    let inner = inset(area, 1, 1);
+    let title_area = Rect { height: 1, ..area };
     let Some(track) = app.now_playing.as_ref() else {
-        frame.render_widget(panel_block(app, false), area);
-        draw_titles(frame, app, area, "ALBUM", "");
+        frame.render_widget(
+            Paragraph::new(Span::styled(" Albüm", styles.dim)),
+            title_area,
+        );
         frame.render_widget(
             Paragraph::new(Span::styled("çalan parça yok", styles.dim))
                 .alignment(Alignment::Center),
-            inner,
+            row(inner, inner.height / 2),
         );
         return;
     };
@@ -517,9 +725,10 @@ fn draw_album(frame: &mut Frame, app: &App, area: Rect) {
         .or_else(|| Some(app.now_meta.artist.clone()).filter(|value| !value.is_empty()))
         .unwrap_or_default();
     let format = format_label(track, info);
-
-    frame.render_widget(panel_block(app, false), area);
-    draw_titles(frame, app, area, "ALBUM", &format);
+    frame.render_widget(
+        Paragraph::new(section_title(app, title_area, " Albüm", "", false)),
+        title_area,
+    );
 
     let (art_width, art_height) = album_art_size(area);
     let art_area = Rect {
@@ -575,25 +784,19 @@ fn draw_album(frame: &mut Frame, app: &App, area: Rect) {
         },
         styles.dim,
     )));
-    frame.render_widget(
-        Paragraph::new(lines)
-            .style(styles.panel)
-            .wrap(Wrap { trim: true }),
-        meta_area,
-    );
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), meta_area);
 
     if mascot_height > 0 {
-        let mascot = app.mascot();
-        let lines: Vec<Line> = mascot
+        let lines: Vec<Line> = app
+            .mascot()
             .iter()
             .map(|line| Line::from(Span::styled((*line).to_string(), styles.mascot)))
             .collect();
-        let start = inner.y + inner.height - mascot_height;
         frame.render_widget(
-            Paragraph::new(lines).style(styles.panel),
+            Paragraph::new(lines),
             Rect {
                 x: inner.x + inner.width.saturating_sub(9),
-                y: start,
+                y: inner.y + inner.height - mascot_height,
                 width: 9.min(inner.width),
                 height: mascot_height,
             },
@@ -606,9 +809,8 @@ fn draw_cover_placeholder(frame: &mut Frame, app: &App, area: Rect, track: &Trac
         return;
     }
     let styles = &app.styles;
-    let label = "kapak yok";
     let initials = if loading {
-        "…".to_string()
+        app.glyphs.ellipsis.to_string()
     } else {
         album_initials(&app.now_meta.album, &track.name)
     };
@@ -621,21 +823,22 @@ fn draw_cover_placeholder(frame: &mut Frame, app: &App, area: Rect, track: &Trac
             width: box_width,
             height: 3,
         };
-        frame.render_widget(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(styles.bar_track)
-                .style(styles.panel),
-            rect,
-        );
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(styles.bar_track);
+        let block = if app.glyphs.rounded {
+            block.border_type(BorderType::Rounded)
+        } else {
+            block.border_set(ASCII_BORDER)
+        };
+        frame.render_widget(block, rect);
         frame.render_widget(
             Paragraph::new(Span::styled(initials, styles.title)).alignment(Alignment::Center),
             inset(rect, 2, 1),
         );
         if !loading {
             frame.render_widget(
-                Paragraph::new(Span::styled(label, styles.dim)).alignment(Alignment::Center),
+                Paragraph::new(Span::styled("kapak yok", styles.dim)).alignment(Alignment::Center),
                 Rect {
                     x: area.x,
                     y: rect.y + 4,
@@ -647,15 +850,14 @@ fn draw_cover_placeholder(frame: &mut Frame, app: &App, area: Rect, track: &Trac
         return;
     }
 
-    let text = if loading { "…" } else { label };
+    let text = if loading {
+        app.glyphs.ellipsis
+    } else {
+        "kapak yok"
+    };
     frame.render_widget(
         Paragraph::new(Span::styled(text, styles.dim)).alignment(Alignment::Center),
-        Rect {
-            x: area.x,
-            y: area.y + area.height / 2,
-            width: area.width,
-            height: 1,
-        },
+        row(area, area.height / 2),
     );
 }
 
@@ -686,7 +888,7 @@ fn album_initials(album: &str, fallback: &str) -> String {
 fn format_label(track: &Track, info: Option<&TrackInfo>) -> String {
     let mut parts = Vec::new();
     let ext = track.ext.trim_start_matches('.').to_uppercase();
-    let lossy = matches!(ext.as_str(), "MP3" | "WAV" | "AAC" | "OGG");
+    let lossy = matches!(ext.as_str(), "MP3" | "WAV" | "AAC" | "OGG" | "OPUS" | "M4A");
     if !ext.is_empty() {
         parts.push(ext);
     }
@@ -711,273 +913,525 @@ fn format_label(track: &Track, info: Option<&TrackInfo>) -> String {
     parts.join(" · ")
 }
 
-// ---- oynatma kutusu -----------------------------------------------------
+// ---- kuyruk görünümü ----------------------------------------------------
 
-fn draw_now_playing(frame: &mut Frame, app: &App, area: Rect) {
-    if area.height < 2 || area.width < 10 {
+fn draw_queue_view(frame: &mut Frame, app: &mut App, body: Rect) {
+    if body.height == 0 {
+        return;
+    }
+    let styles = app.styles.clone();
+    let title_area = row(body, 0);
+    frame.render_widget(
+        Paragraph::new(section_title(
+            app,
+            title_area,
+            " Kuyruk",
+            &format!("{} ", app.queue.len()),
+            true,
+        )),
+        title_area,
+    );
+    let list = Rect {
+        y: body.y + 1,
+        height: body.height.saturating_sub(1),
+        ..body
+    };
+    if list.height == 0 {
+        return;
+    }
+    if app.queue.is_empty() {
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                fit(
+                    &format!(
+                        " kuyruk boş — kütüphanede {} ile ekle",
+                        key_of(app, Action::Enqueue)
+                    ),
+                    list.width as usize,
+                ),
+                styles.dim,
+            )),
+            row(list, 0),
+        );
+        return;
+    }
+    let inner = list.width.saturating_sub(1) as usize;
+    let cursor = app.queue_cursor.min(app.queue.len() - 1);
+    let names: Vec<String> = app.queue.iter().map(|track| track.name.clone()).collect();
+    let len = names.len();
+    draw_virtual(frame, list, &mut app.queue_state, len, cursor, |index| {
+        let style = if index == cursor {
+            styles.selected
+        } else {
+            styles.normal
+        };
+        Line::from(vec![
+            Span::styled(
+                fit_pad(&format!(" {:>3}  ", index + 1), 7),
+                styles.dim.patch(if index == cursor {
+                    styles.selected
+                } else {
+                    Style::default()
+                }),
+            ),
+            Span::styled(fit_pad(&names[index], inner.saturating_sub(7)), style),
+        ])
+    });
+}
+
+// ---- istatistik görünümü ------------------------------------------------
+
+fn draw_stats_view(frame: &mut Frame, app: &App, body: Rect) {
+    let Some(stats) = app.stats_view.as_ref() else {
+        return;
+    };
+    if body.height == 0 {
         return;
     }
     let styles = &app.styles;
-    frame.render_widget(panel_block(app, false), area);
-    let state_label = match app.state() {
-        State::Playing => "çalıyor",
-        State::Paused => "duraklatıldı",
-        State::Stopped => "durdu",
-    };
-    draw_titles(frame, app, area, "NOW PLAYING", state_label);
+    let mut tabs = vec![Span::styled(" İstatistik ", styles.title)];
+    for (period, label) in [("all", "Tümü"), ("week", "Bu hafta"), ("today", "Bugün")] {
+        let style = if stats.artist.is_none() && stats.period == period {
+            styles.selected
+        } else {
+            styles.dim
+        };
+        tabs.push(Span::raw(" "));
+        tabs.push(Span::styled(format!(" {label} "), style));
+    }
+    if let Some(artist) = &stats.artist {
+        tabs.push(Span::styled(format!("  sanatçı: {artist}"), styles.accent));
+    }
+    frame.render_widget(Paragraph::new(Line::from(tabs)), row(body, 0));
+    let lines: Vec<Line> = stats
+        .lines
+        .iter()
+        .skip(app.stats_scroll)
+        .take(body.height.saturating_sub(2) as usize)
+        .map(|line| Line::from(Span::styled(format!(" {line}"), styles.normal)))
+        .collect();
+    frame.render_widget(
+        Paragraph::new(lines),
+        Rect {
+            y: body.y + 2,
+            height: body.height.saturating_sub(2),
+            ..body
+        },
+    );
+}
 
-    let inner = inset(area, 2, 1);
-    if inner.height == 0 || inner.width < 8 {
+// ---- mini oynatıcı ------------------------------------------------------
+
+fn state_icon(app: &App) -> Span<'static> {
+    let styles = &app.styles;
+    match app.state() {
+        State::Playing => Span::styled(app.glyphs.playing, styles.playing),
+        State::Paused => Span::styled(app.glyphs.paused, styles.paused),
+        State::Stopped => Span::styled(app.glyphs.stopped, styles.stopped),
+    }
+}
+
+fn draw_player(frame: &mut Frame, app: &App, area: Rect) {
+    if area.height == 0 || area.width < 8 {
         return;
     }
+    let styles = &app.styles;
+    let max = area.width.saturating_sub(2) as usize;
+    let content = Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(2),
+        ..area
+    };
 
-    let (state_span, title, artist) = match app.now_playing.as_ref() {
-        Some(track) => {
-            let icon = match app.state() {
-                State::Playing => Span::styled("▶", styles.playing),
-                State::Paused => Span::styled("⏸", styles.paused),
-                State::Stopped => Span::styled("■", styles.stopped),
-            };
-            let title = if app.now_meta.title.is_empty() {
+    let (title, artist) = match app.now_playing.as_ref() {
+        Some(track) => (
+            if app.now_meta.title.is_empty() {
                 track.name.clone()
             } else {
                 app.now_meta.title.clone()
-            };
-            (icon, title, app.now_meta.artist.clone())
-        }
-        None => (
-            Span::styled("■", styles.stopped),
-            "bir parça seç ve enter'a bas".to_string(),
-            String::new(),
+            },
+            app.now_meta.artist.clone(),
         ),
+        None => (String::new(), String::new()),
     };
+    let (ratio, elapsed, total) = app.progress();
+    let mut status = Vec::new();
+    if app.loop_enabled {
+        status.push(Span::styled(
+            format!("{}  ", app.glyphs.loop_on),
+            styles.accent,
+        ));
+    }
+    status.push(Span::styled(
+        format!("{}%", (app.volume * 100.0).round() as u32),
+        styles.dim,
+    ));
+    if area.width >= 96 && app.now_playing.is_some() {
+        status.push(Span::styled(
+            format!("  {}", app.mascot_line()),
+            styles.mascot,
+        ));
+    }
 
-    let mut left = vec![state_span, Span::raw("  ")];
+    let mut left = vec![state_icon(app), Span::raw(" ")];
     if app.now_playing.is_some() {
         left.push(Span::styled(title, styles.now_playing));
         if !artist.is_empty() {
             left.push(Span::styled(format!(" — {artist}"), styles.dim));
         }
+        if area.width >= 100 && !app.now_meta.album.is_empty() {
+            left.push(Span::styled(
+                format!(" {} {}", app.glyphs.dot, app.now_meta.album),
+                styles.dim,
+            ));
+        }
     } else {
-        left.push(Span::styled(title, styles.dim));
+        left.push(Span::styled(
+            format!("parça seç, {} ile çal", key_of(app, Action::Activate)),
+            styles.dim,
+        ));
     }
-    let mut right = Vec::new();
-    if area.width >= 84 && !app.now_meta.album.is_empty() {
-        right.push(Span::styled(app.now_meta.album.clone(), styles.dim));
-    }
-    frame.render_widget(
-        Paragraph::new(spread(left, right, inner.width as usize)).style(styles.panel),
-        Rect {
-            x: inner.x,
-            y: inner.y,
-            width: inner.width,
-            height: 1,
-        },
+    let status_width: usize = status.iter().map(|span| width(&span.content)).sum();
+    let time = format!(
+        "{} / {}",
+        format_duration(elapsed.as_secs()),
+        format_duration(total.as_secs())
     );
-    if inner.height < 2 {
+
+    if area.height == 1 {
+        // Tek satır: durum, başlık, zaman ve ses.
+        let mut right = Vec::new();
+        if app.now_playing.is_some() && max >= 40 {
+            right.push(Span::styled(format!("{time}  "), styles.dim));
+        }
+        right.extend(status);
+        let left = truncate_spans(left, max.saturating_sub(right_width(&right) + 1));
+        frame.render_widget(Paragraph::new(spread(left, right, max)), content);
         return;
     }
 
-    let (ratio, elapsed, total) = app.progress();
-    let volume = format!("{}%", (app.volume * 100.0).round() as u32);
-    let mut right = Vec::new();
-    if app.loop_enabled {
-        right.push(Span::styled("↺  ", styles.accent));
+    let left = truncate_spans(left, max.saturating_sub(status_width + 1));
+    frame.render_widget(Paragraph::new(spread(left, status, max)), row(content, 0));
+    if app.now_playing.is_none() {
+        return;
     }
-    right.push(Span::styled(volume, styles.dim));
-    if area.width >= 96 {
-        right.push(Span::styled(
-            format!("  {}", app.mascot_line()),
-            styles.mascot,
-        ));
+    let bar_width = max.saturating_sub(width(&time) + 2);
+    let mut line = Vec::new();
+    if bar_width >= 6 {
+        line.extend(progress_spans(ratio, bar_width, &app.glyphs, styles));
+        line.push(Span::raw("  "));
     }
-    let right_width: usize = right.iter().map(|span| width(&span.content)).sum();
-    let bar_width = (inner.width as usize)
-        .saturating_sub(12)
-        .saturating_sub(right_width)
-        .saturating_sub(1);
-
-    let mut left = vec![Span::styled(
-        format!("{} ", format_duration(elapsed.as_secs())),
-        styles.dim,
-    )];
-    if bar_width >= 8 {
-        left.extend(progress_spans(ratio, bar_width, styles));
-        left.push(Span::raw(" "));
-    }
-    left.push(Span::styled(format_duration(total.as_secs()), styles.dim));
-
-    frame.render_widget(
-        Paragraph::new(spread(left, right, inner.width as usize)).style(styles.panel),
-        Rect {
-            x: inner.x,
-            y: inner.y + 1,
-            width: inner.width,
-            height: 1,
-        },
-    );
+    line.push(Span::styled(time, styles.dim));
+    frame.render_widget(Paragraph::new(Line::from(line)), row(content, 1));
 }
 
-fn progress_spans(ratio: f32, width: usize, styles: &crate::theme::Styles) -> Vec<Span<'static>> {
+fn right_width(spans: &[Span]) -> usize {
+    spans.iter().map(|span| width(&span.content)).sum()
+}
+
+/// Span dizisini toplam `max` sütuna sığdırır; taşan son parça `…` alır.
+fn truncate_spans(spans: Vec<Span<'static>>, max: usize) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    let mut used = 0;
+    for span in spans {
+        let span_width = width(&span.content);
+        if used + span_width <= max {
+            used += span_width;
+            out.push(span);
+            continue;
+        }
+        let room = max.saturating_sub(used);
+        if room > 0 {
+            out.push(Span::styled(fit(&span.content, room), span.style));
+        }
+        break;
+    }
+    out
+}
+
+fn progress_spans(
+    ratio: f32,
+    width: usize,
+    glyphs: &Glyphs,
+    styles: &crate::theme::Styles,
+) -> Vec<Span<'static>> {
     let ratio = ratio.clamp(0.0, 1.0);
     let filled = ((ratio * width as f32).round() as usize).min(width);
     let mut spans = Vec::new();
     if filled > 0 {
-        spans.push(Span::styled("━".repeat(filled), styles.bar_fill));
+        spans.push(Span::styled(
+            glyphs.bar_fill.repeat(filled),
+            styles.bar_fill,
+        ));
     }
     if filled < width {
         if filled > 0 {
-            spans.push(Span::styled("●", styles.bar_fill));
+            spans.push(Span::styled(glyphs.bar_knob, styles.bar_fill));
         }
         let rest = width - filled - usize::from(filled > 0);
         if rest > 0 {
-            spans.push(Span::styled("─".repeat(rest), styles.bar_track));
+            spans.push(Span::styled(glyphs.bar_rest.repeat(rest), styles.bar_track));
         }
     }
     spans
 }
 
-// ---- alt satır ----------------------------------------------------------
+// ---- durum satırı -------------------------------------------------------
 
-fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
-    let styles = &app.styles;
+/// Bilinen hata mesajları için kısa çözüm önerisi (kurallar.md madde 10).
+pub fn hint_for(message: &str) -> Option<&'static str> {
+    let lower = message.to_lowercase();
+    let rules: &[(&[&str], &str)] = &[
+        (
+            &["ses cihazı", "audio:", "could not play"],
+            "ses sunucusu (PipeWire/PulseAudio) çalışıyor mu? `pactl info` ile bakın",
+        ),
+        (
+            &["yt-dlp", "youtube"],
+            "yt-dlp kurulu ve PATH'te mi? (ör. `pacman -S yt-dlp`)",
+        ),
+        (&["chafa"], "kapak görseli için chafa kurun"),
+        (&["genlang"], "GenLang listeleri için genlang kurulu olmalı"),
+        (
+            &["ui.json"],
+            "~/.config/pmusic/ui.json dosyasını düzeltin ya da silin",
+        ),
+        (
+            &["lua"],
+            "~/.config/pmusic altındaki Lua dosyalarını kontrol edin; ctrl+r yeniden yükler",
+        ),
+        (
+            &["library watcher", "rescan"],
+            "müzik klasörü erişilebilir mi? :reload library ile yeniden deneyin",
+        ),
+    ];
+    rules
+        .iter()
+        .find(|(needles, _)| needles.iter().any(|needle| lower.contains(needle)))
+        .map(|(_, hint)| *hint)
+}
+
+fn is_error(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    [
+        "error",
+        "hata",
+        "fail",
+        "could not",
+        "okunamadı",
+        "kaydedilemedi",
+        "bulunamadı",
+        "açılamadı",
+        "unavailable",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
     if area.height == 0 {
         return;
     }
+    let styles = &app.styles;
+    let max = area.width as usize;
     if app.command_active {
-        draw_command_line(frame, app, area);
+        let line = Line::from(vec![
+            Span::styled(":", styles.accent),
+            Span::styled(app.command_input.clone(), styles.normal),
+            Span::styled(app.glyphs.cursor, styles.accent),
+            Span::styled("  tab tamamla · ↑↓ geçmiş · esc iptal", styles.dim),
+        ]);
+        frame.render_widget(Paragraph::new(line).style(styles.status_bar), area);
         return;
     }
     if app.search_active {
         let line = Line::from(vec![
             Span::styled(" /", styles.accent),
             Span::styled(app.search_input.clone(), styles.normal),
-            Span::styled("▏", styles.accent),
+            Span::styled(app.glyphs.cursor, styles.accent),
             Span::styled(
-                format!("   {} sonuç · esc kapat", app.current_tracks().len()),
+                format!("   {} sonuç · enter/esc kapat", app.current_tracks().len()),
                 styles.dim,
             ),
         ]);
-        frame.render_widget(Paragraph::new(line), area);
+        frame.render_widget(Paragraph::new(line).style(styles.status_bar), area);
         return;
     }
     if let Some(message) = app.notification() {
+        let hint = hint_for(message).filter(|_| is_error(message));
+        let style = if hint.is_some() || is_error(message) {
+            styles.error
+        } else {
+            styles.notify
+        };
+        let mut spans = vec![Span::styled(format!(" {message}"), style)];
+        if let Some(hint) = hint {
+            spans.push(Span::styled(
+                format!("  {} ipucu: {hint}", app.glyphs.dot),
+                styles.dim,
+            ));
+        }
         frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                format!("  {message}"),
-                styles.notify,
-            ))),
+            Paragraph::new(Line::from(truncate_spans(spans, max))).style(styles.status_bar),
             area,
         );
         return;
     }
 
-    let pairs = footer_hints(app);
-    let right = if area.width >= 56 {
-        format!(
-            "vol {}%{} ",
-            (app.volume * 100.0).round() as u32,
-            if app.loop_enabled { " · ↺" } else { "" }
-        )
-    } else {
-        String::new()
-    };
-    let reserve = width(&right);
     let mut spans = vec![Span::raw(" ")];
     let mut used = 1;
-    let mut added = 0;
-    for (index, (key, label)) in pairs.into_iter().enumerate() {
-        let separator = usize::from(index > 0) * 3;
-        let chunk = separator + width(key) + 1 + width(label);
-        if used + chunk + reserve > area.width as usize {
+    for (index, (key, label)) in footer_hints(app).into_iter().enumerate() {
+        let separator = if index > 0 {
+            format!(" {} ", app.glyphs.dot)
+        } else {
+            String::new()
+        };
+        let chunk = width(&separator) + width(&key) + 1 + width(label);
+        if used + chunk > max {
             break;
         }
         if index > 0 {
-            spans.push(Span::styled(" · ", styles.bar_track));
+            spans.push(Span::styled(separator, styles.bar_track));
         }
-        spans.push(Span::styled(key.to_string(), styles.key));
+        spans.push(Span::styled(key, styles.key));
         spans.push(Span::styled(format!(" {label}"), styles.dim));
         used += chunk;
-        added += 1;
     }
-    if added == 0 {
-        // Kısa terminalde yalnız en gerekli ipucu kalır.
-        let line = if area.width >= 9 {
-            Line::from(vec![
-                Span::styled(" ?", styles.key),
-                Span::styled(" yardım", styles.dim),
-            ])
-        } else {
-            Line::from(Span::styled(" ?", styles.key))
-        };
-        frame.render_widget(Paragraph::new(line), area);
-        return;
-    }
-    if !right.is_empty() && used < area.width as usize {
-        let gap = (area.width as usize).saturating_sub(used + reserve);
-        spans.push(Span::raw(" ".repeat(gap)));
-        spans.push(Span::styled(right, styles.dim));
-    }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)).style(styles.status_bar),
+        area,
+    );
 }
 
-fn footer_hints(app: &App) -> Vec<(&'static str, &'static str)> {
+fn footer_hints(app: &App) -> Vec<(String, &'static str)> {
+    let key = |action| key_of(app, action);
+    let fixed = |text: &str| text.to_string();
     if app.show_help {
-        return vec![("?", "kapat"), (":", "komut"), ("q", "çık")];
-    }
-    if app.show_queue {
-        return vec![
-            ("j/k", "seç"),
-            ("J/K", "taşı"),
-            ("enter", "çal"),
-            ("c", "temizle"),
-            ("esc", "kapat"),
-        ];
+        return vec![(fixed("yaz"), "süz"), (fixed("esc"), "kapat")];
     }
     if app.online_search_active {
-        return vec![("enter", "ara/seç"), ("esc", "kapat")];
+        return vec![(fixed("enter"), "ara/seç"), (fixed("esc"), "kapat")];
     }
-    if app.show_cover || app.stats_view.is_some() || app.show_store || app.show_blackjack {
-        return vec![("esc", "kapat")];
+    if app.show_cover || app.show_store || app.show_blackjack {
+        return vec![(fixed("esc"), "kapat")];
     }
-    match app.focused {
-        Panel::Folders => vec![
-            ("j/k", "gez"),
-            ("l", "parçalar"),
-            ("enter", "aç"),
-            ("a", "kuyruğa ekle"),
-            ("/", "ara"),
-            (":", "komut"),
-            ("?", "yardım"),
+    match app.current_view() {
+        View::Queue => vec![
+            (fixed("j/k"), "seç"),
+            (fixed("J/K"), "taşı"),
+            (fixed("enter"), "çal"),
+            (fixed("x"), "çıkar"),
+            (fixed("c"), "temizle"),
+            (key(Action::TogglePause), "duraklat"),
+            (fixed("esc"), "kütüphane"),
         ],
-        Panel::Tracks => vec![
-            ("j/k", "gez"),
-            ("h", "klasörler"),
-            ("enter", "çal"),
-            ("boşluk", "duraklat"),
-            ("n/p", "önceki/sonraki"),
-            ("a", "kuyruğa ekle"),
-            ("/", "ara"),
-            (":", "komut"),
-            ("?", "yardım"),
+        View::Stats => vec![
+            (fixed("h/l"), "dönem"),
+            (fixed("j/k"), "kaydır"),
+            (fixed("esc"), "kütüphane"),
         ],
+        View::Library => match app.focused {
+            Panel::Folders => vec![
+                (key(Action::Activate), "aç"),
+                (key(Action::Right), "parçalar"),
+                (key(Action::Enqueue), "kuyruğa"),
+                (key(Action::Search), "ara"),
+                (key(Action::OpenCommand), "komut"),
+                (key(Action::Help), "yardım"),
+            ],
+            Panel::Tracks => vec![
+                (key(Action::Activate), "çal"),
+                (key(Action::TogglePause), "duraklat"),
+                (
+                    format!("{}/{}", key(Action::Next), key(Action::Prev)),
+                    "sonraki/önceki",
+                ),
+                (key(Action::Enqueue), "kuyruğa"),
+                (key(Action::Search), "ara"),
+                (key(Action::OpenCommand), "komut"),
+                (key(Action::Help), "yardım"),
+            ],
+        },
     }
 }
 
-fn draw_command_line(frame: &mut Frame, app: &App, area: Rect) {
+/// Komut paleti: yazılan girdiye uyan komutlar, özetleriyle, durum
+/// satırının hemen üstünde.
+fn draw_command_palette(frame: &mut Frame, app: &App, footer: Rect) {
+    let input = app.command_input.trim_start();
+    let name = input.split_whitespace().next().unwrap_or_default();
+    let typing_args = input.contains(' ');
+    let mut matches: Vec<(i32, &crate::command::Command)> = crate::command::registry()
+        .iter()
+        .filter_map(|command| {
+            if typing_args {
+                return command.matches(name).then_some((0, command));
+            }
+            let best = std::iter::once(command.name)
+                .chain(command.aliases.iter().copied())
+                .filter_map(|candidate| {
+                    if candidate.starts_with(name) {
+                        Some(100 - candidate.len() as i32)
+                    } else {
+                        fuzzy_score(name, candidate)
+                    }
+                })
+                .max()?;
+            Some((best, command))
+        })
+        .collect();
+    matches.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    let rows = matches.len().min(8).min(footer.y as usize) as u16;
+    if rows == 0 {
+        return;
+    }
+    let width_limit = frame.area().width.min(72);
+    let area = Rect {
+        x: footer.x,
+        y: footer.y - rows,
+        width: width_limit,
+        height: rows,
+    };
+    frame.render_widget(Clear, area);
     let styles = &app.styles;
-    let line = Line::from(vec![
-        Span::styled(":", styles.accent),
-        Span::styled(app.command_input.clone(), styles.normal),
-        Span::styled("▏", styles.accent),
-        Span::styled("  enter:çalıştır  tab:tamamla  esc:iptal", styles.dim),
-    ]);
-    frame.render_widget(Paragraph::new(line), area);
+    let lines: Vec<Line> = matches
+        .iter()
+        .take(rows as usize)
+        .enumerate()
+        .map(|(index, (_, command))| {
+            let selected = index == 0;
+            let base = if selected {
+                styles.selected
+            } else {
+                styles.panel
+            };
+            let detail = if typing_args {
+                command.usage
+            } else {
+                command.summary
+            };
+            Line::from(vec![
+                Span::styled(format!(" :{:<10}", command.name), base.patch(styles.key)),
+                Span::styled(
+                    fit_pad(
+                        &format!(" {detail}"),
+                        width_limit.saturating_sub(12) as usize,
+                    ),
+                    if selected {
+                        styles.selected
+                    } else {
+                        styles.dim
+                    },
+                ),
+            ])
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines).style(styles.status_bar), area);
 }
 
-// ---- overlay'ler --------------------------------------------------------
+// ---- üst katmanlar ------------------------------------------------------
 
-/// Ortalanmış dikdörtgen (overlay'ler için).
+/// Ortalanmış dikdörtgen (üst katmanlar için).
 pub fn centered(area: Rect, width_percent: u16, height_percent: u16) -> Rect {
     let vertical = Layout::vertical([
         Constraint::Percentage((100 - height_percent) / 2),
@@ -994,96 +1448,82 @@ pub fn centered(area: Rect, width_percent: u16, height_percent: u16) -> Rect {
     horizontal[1]
 }
 
-fn overlay_block(app: &App) -> Block<'static> {
-    panel_block(app, true)
-}
-
-fn draw_queue(frame: &mut Frame, app: &mut App) {
-    let styles = app.styles.clone();
-    let area = centered(frame.area(), 60, 70);
-    let inner = area.width.saturating_sub(4) as usize;
-    let items: Vec<ListItem> = if app.queue.is_empty() {
-        vec![ListItem::new(Line::from(Span::styled(
-            fit_pad("kuyruk boş — `a` ile ekle", inner),
-            styles.dim,
-        )))]
-    } else {
-        app.queue
-            .iter()
-            .enumerate()
-            .map(|(index, track)| {
-                let selected = index == app.queue_cursor;
-                let style = if selected {
-                    styles.selected
-                } else {
-                    styles.normal
-                };
-                ListItem::new(Line::from(Span::styled(
-                    fit_pad(&format!(" {:>2}. {}", index + 1, track.name), inner),
-                    style,
-                )))
-            })
-            .collect()
-    };
-
-    let block = overlay_block(app)
-        .title(Span::styled(
-            format!(" QUEUE  {} ", app.queue.len()),
-            styles.title,
-        ))
-        .title_bottom(Span::styled(
-            " j/k:gez  J/K:taşı  enter:çal  c:temizle  esc:kapat ",
-            styles.dim,
-        ));
-
-    app.queue_state.select(Some(app.queue_cursor));
-    frame.render_widget(Clear, area);
-    frame.render_stateful_widget(List::new(items).block(block), area, &mut app.queue_state);
-}
-
-pub fn help_rows() -> &'static [(&'static str, &'static str)] {
-    &[
-        ("j / k / ↑ / ↓", "gezin"),
-        ("h / l / Tab", "panel değiştir"),
-        ("enter", "çal / klasöre gir"),
-        ("boşluk", "duraklat / devam"),
-        ("n / p", "sonraki / önceki"),
-        ("r", "tekrar"),
-        ("+ / -", "ses"),
-        ("[ ]", "∓5 saniye"),
-        ("{ }", "∓30 saniye"),
-        ("a", "kuyruğa ekle"),
-        ("u", "kuyruk"),
-        ("/", "yerel arama"),
-        ("Y", "çevrimiçi arama"),
-        ("c", "kapak"),
-        ("g", "mağaza"),
-        ("b", "blackjack"),
-        (":", "komut"),
-        ("ctrl+r", "Lua yeniden yükle"),
-        ("q / ctrl+c", "çık"),
-    ]
+/// Yardım satırları: (tuşlar, açıklama, ui.json eylem adı); süzgece uyanlar.
+pub fn help_rows(app: &App) -> Vec<(String, &'static str, &'static str)> {
+    let filter = app.help_filter.trim();
+    let mut rows = app.keymap.help_rows();
+    // Kuyruk sekmesine özgü sabit tuşlar.
+    rows.extend([
+        ("J / K".to_string(), "kuyrukta taşı", ""),
+        ("x".to_string(), "kuyruktan çıkar", ""),
+        ("c".to_string(), "kuyruğu temizle (kuyruk sekmesi)", ""),
+        ("h / l".to_string(), "istatistik dönemi", ""),
+    ]);
+    if filter.is_empty() {
+        return rows;
+    }
+    let mut scored: Vec<(i32, (String, &'static str, &'static str))> = rows
+        .into_iter()
+        .filter_map(|row| {
+            let text = format!("{} {} {}", row.0, row.1, row.2);
+            fuzzy_score(filter, &text).map(|score| (score, row))
+        })
+        .collect();
+    scored.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    scored.into_iter().map(|(_, row)| row).collect()
 }
 
 fn draw_help(frame: &mut Frame, app: &App) {
     let styles = &app.styles;
-    let area = centered(frame.area(), 62, 76);
-    let lines: Vec<Line> = help_rows()
-        .iter()
-        .map(|(key, label)| {
-            Line::from(vec![
-                Span::styled(format!(" {key:<14}"), styles.key),
-                Span::styled((*label).to_string(), styles.normal),
-            ])
-        })
-        .collect();
-
+    let area = centered(frame.area(), 70, 84);
+    let rows = help_rows(app);
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(" ara: ", styles.dim),
+            Span::styled(app.help_filter.clone(), styles.normal),
+            Span::styled(app.glyphs.cursor, styles.accent),
+        ]),
+        Line::from(""),
+    ];
+    if rows.is_empty() {
+        lines.push(Line::from(Span::styled(" eşleşme yok", styles.dim)));
+    }
+    let visible = area.height.saturating_sub(7) as usize;
+    let scroll = app
+        .help_scroll
+        .min(rows.len().saturating_sub(visible.max(1)));
+    let more = rows.len() > scroll + visible;
+    for (keys, description, name) in rows.into_iter().skip(scroll).take(visible) {
+        let mut spans = vec![
+            Span::styled(format!(" {}", fit_pad(&keys, 16)), styles.key),
+            Span::styled(description.to_string(), styles.normal),
+        ];
+        if !name.is_empty() {
+            spans.push(Span::styled(format!("  {name}"), styles.dim));
+        }
+        lines.push(Line::from(spans));
+    }
+    lines.push(Line::from(Span::styled(
+        if more {
+            format!(" {} daha fazlası için ↓", app.glyphs.ellipsis)
+        } else {
+            String::new()
+        },
+        styles.dim,
+    )));
+    lines.push(Line::from(Span::styled(
+        " komutlar için :help · tuşlar ~/.config/pmusic/ui.json \"keys\" ile değişir",
+        styles.dim,
+    )));
     frame.render_widget(Clear, area);
     frame.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }).block(
+        Paragraph::new(lines).block(
             overlay_block(app)
                 .title(Span::styled(" YARDIM ", styles.title))
-                .title_bottom(Span::styled(" ? ya da q ile kapat ", styles.dim)),
+                .title_bottom(Span::styled(
+                    " yaz: süz · ↑↓: kaydır · esc: kapat ",
+                    styles.dim,
+                )),
         ),
         area,
     );
@@ -1118,64 +1558,81 @@ fn draw_online_search(frame: &mut Frame, app: &App) {
     let styles = app.styles.clone();
     let area = centered(frame.area(), 78, 78);
     let inner = area.width.saturating_sub(4) as usize;
-    let items: Vec<ListItem> = if app.online_results.is_empty() {
-        vec![ListItem::new(Line::from(Span::styled(
-            if app.online_state.is_empty() {
-                "sorgu yazıp enter'a bas".to_string()
+    let mut lines: Vec<Line> = vec![Line::from(vec![
+        Span::styled(" ara: ", styles.dim),
+        Span::styled(app.online_query.clone(), styles.normal),
+        Span::styled(
+            if app.online_results.is_empty() {
+                app.glyphs.cursor
             } else {
-                app.online_state.clone()
+                ""
+            },
+            styles.accent,
+        ),
+    ])];
+    lines.push(Line::from(""));
+    if app.online_results.is_empty() {
+        lines.push(Line::from(Span::styled(
+            if app.online_state.is_empty() {
+                " sorgu yazıp enter'a bas".to_string()
+            } else {
+                format!(" {}", app.online_state)
             },
             styles.dim,
-        )))]
+        )));
     } else {
-        app.online_results
-            .iter()
-            .enumerate()
-            .map(|(index, result)| {
-                let style = if index == app.online_cursor {
-                    styles.selected
-                } else {
-                    styles.normal
-                };
-                let duration = if result.duration_known {
-                    format!("{}:{:02}", result.duration / 60, result.duration % 60)
-                } else {
-                    "?:??".to_string()
-                };
-                ListItem::new(Line::from(Span::styled(
-                    fit_pad(
-                        &format!(
-                            " {:>2}. {} · {} · {}",
-                            index + 1,
-                            result.title,
-                            result.uploader,
-                            duration
-                        ),
-                        inner,
+        for (index, result) in app.online_results.iter().enumerate() {
+            let style = if index == app.online_cursor {
+                styles.selected
+            } else {
+                styles.normal
+            };
+            let duration = if result.duration_known {
+                format!("{}:{:02}", result.duration / 60, result.duration % 60)
+            } else {
+                "?:??".to_string()
+            };
+            lines.push(Line::from(Span::styled(
+                fit_pad(
+                    &format!(
+                        " {:>2}. {} {dot} {} {dot} {}",
+                        index + 1,
+                        result.title,
+                        result.uploader,
+                        duration,
+                        dot = app.glyphs.dot
                     ),
-                    style,
-                )))
-            })
-            .collect()
-    };
+                    inner,
+                ),
+                style,
+            )));
+        }
+        if !app.online_state.is_empty() {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                format!(" {}", app.online_state),
+                styles.dim,
+            )));
+        }
+    }
     let title = if let Some(result) = &app.online_selected {
         format!(" SEÇİLDİ · {} ", result.title)
     } else {
-        format!(" YOUTUBE · {} ", app.online_query)
+        " ÇEVRİMİÇİ ARAMA · yt-dlp ".to_string()
     };
     let footer = if app.online_selected.is_some() {
-        " enter/d:indir · esc:sonuçlara dön "
+        " enter/d: indir · esc: sonuçlara dön "
     } else if app.online_results.is_empty() {
-        " enter:ara · esc:kapat "
+        " enter: ara · esc: kapat "
     } else {
-        " j/k:seç · enter:önizleme · esc:kapat "
+        " j/k: seç · enter: seç · esc: kapat "
     };
     frame.render_widget(Clear, area);
     frame.render_widget(
-        List::new(items).block(
+        Paragraph::new(lines).block(
             overlay_block(app)
                 .title(Span::styled(title, styles.title))
-                .title_bottom(Span::styled(format!(" {} · YT-DLP ", footer), styles.dim)),
+                .title_bottom(Span::styled(footer, styles.dim)),
         ),
         area,
     );
@@ -1184,22 +1641,23 @@ fn draw_online_search(frame: &mut Frame, app: &App) {
 fn draw_cover(frame: &mut Frame, app: &App) {
     let styles = app.styles.clone();
     let area = centered(frame.area(), 72, 76);
-    let mut lines = Vec::new();
-    for line in &app.cover_lines {
-        lines.push(Line::from(Span::styled(line.clone(), styles.normal)));
-    }
+    let lines: Vec<Line> = app
+        .cover_lines
+        .iter()
+        .map(|line| Line::from(Span::styled(line.clone(), styles.normal)))
+        .collect();
     frame.render_widget(Clear, area);
     frame.render_widget(
         Paragraph::new(lines).block(
             overlay_block(app)
                 .title(Span::styled(
                     format!(
-                        " COVER · {} ",
-                        app.cover_source.as_deref().unwrap_or("unknown")
+                        " KAPAK · {} ",
+                        app.cover_source.as_deref().unwrap_or("bilinmiyor")
                     ),
                     styles.title,
                 ))
-                .title_bottom(Span::styled(" esc/c/q:close ", styles.dim)),
+                .title_bottom(Span::styled(" esc / c / q: kapat ", styles.dim)),
         ),
         area,
     );
@@ -1219,7 +1677,7 @@ fn draw_blackjack(frame: &mut Frame, app: &App) {
             .iter()
             .map(|card| {
                 if card.hidden {
-                    "[▓▓▓]".to_string()
+                    "[###]".to_string()
                 } else {
                     format!("[{}{}]", card.rank.label(), card.suit.symbol())
                 }
@@ -1240,27 +1698,26 @@ fn draw_blackjack(frame: &mut Frame, app: &App) {
         game.player_value().to_string()
     };
     let hints = match game.phase {
-        crate::blackjack::Phase::Menu => "n:deal · +/-:bahis · b:çık",
-        crate::blackjack::Phase::Playing => "h:hit · s:stand · d:double · b:çık",
-        crate::blackjack::Phase::Result => "n:yeni el · +/-:bahis · b:çık",
-        crate::blackjack::Phase::Dealer => "b:çık",
+        crate::blackjack::Phase::Menu => "n: dağıt · +/-: bahis · b: çık",
+        crate::blackjack::Phase::Playing => "h: kart · s: dur · d: ikiye katla · b: çık",
+        crate::blackjack::Phase::Result => "n: yeni el · +/-: bahis · b: çık",
+        crate::blackjack::Phase::Dealer => "b: çık",
     };
     let lines = vec![
-        Line::from(Span::styled("♠ ♥  BLACKJACK  ♦ ♣", styles.title)),
         Line::from(Span::styled(
-            format!("Balance: ${}   Bet: ${}", game.balance, game.bet),
+            format!("Bakiye: ${}   Bahis: ${}", game.balance, game.bet),
             styles.normal,
         )),
-        Line::from(Span::raw("")),
+        Line::from(""),
         Line::from(Span::styled(
-            format!("DEALER  {dealer_score}"),
+            format!("KRUPİYE  {dealer_score}"),
             styles.accent,
         )),
         Line::from(Span::styled(hand(&game.dealer_hand), styles.normal)),
-        Line::from(Span::raw("")),
-        Line::from(Span::styled(format!("YOU  {player_score}"), styles.accent)),
+        Line::from(""),
+        Line::from(Span::styled(format!("SEN  {player_score}"), styles.accent)),
         Line::from(Span::styled(hand(&game.player_hand), styles.normal)),
-        Line::from(Span::raw("")),
+        Line::from(""),
         Line::from(Span::styled(game.message.clone(), styles.now_playing)),
         Line::from(Span::styled(hints, styles.dim)),
     ];
@@ -1276,57 +1733,37 @@ fn draw_store(frame: &mut Frame, app: &App) {
     let styles = app.styles.clone();
     let area = centered(frame.area(), 68, 72);
     let inner = area.width.saturating_sub(4) as usize;
-    let items: Vec<ListItem> = app
+    let lines: Vec<Line> = app
         .store_items()
         .iter()
         .enumerate()
         .map(|(index, (name, description))| {
-            let enabled = app.store_is_enabled(name);
-            let marker = if enabled { "✓" } else { "·" };
+            let marker = if app.store_is_enabled(name) {
+                if app.glyphs.rounded { "✓" } else { "*" }
+            } else {
+                app.glyphs.dot
+            };
             let style = if index == app.store_cursor {
                 styles.selected
             } else {
                 styles.normal
             };
-            ListItem::new(Line::from(Span::styled(
+            Line::from(Span::styled(
                 fit_pad(&format!(" {marker} {name:<18} {description}"), inner),
                 style,
-            )))
+            ))
         })
         .collect();
-    let category = ["PLUGINS", "THEMES", "CATALOGS"][app.store_category.min(2)];
-    frame.render_widget(Clear, area);
-    frame.render_widget(
-        List::new(items).block(
-            overlay_block(app)
-                .title(Span::styled(format!(" STORE · {category} "), styles.title))
-                .title_bottom(Span::styled(
-                    " h/l:category · j/k:select · enter:install/enable · esc:close ",
-                    styles.dim,
-                )),
-        ),
-        area,
-    );
-}
-
-fn draw_stats(frame: &mut Frame, app: &App) {
-    let styles = app.styles.clone();
-    let area = centered(frame.area(), 62, 72);
-    let Some(stats) = app.stats_view.as_ref() else {
-        return;
-    };
-    let lines = stats
-        .lines
-        .iter()
-        .skip(app.stats_scroll)
-        .map(|line| Line::from(Span::styled(format!(" {line}"), styles.normal)))
-        .collect::<Vec<_>>();
+    let category = ["EKLENTİLER", "TEMALAR", "KATALOGLAR"][app.store_category.min(2)];
     frame.render_widget(Clear, area);
     frame.render_widget(
         Paragraph::new(lines).block(
             overlay_block(app)
-                .title(Span::styled(format!(" {} ", stats.title), styles.title))
-                .title_bottom(Span::styled(" j/k:scroll · esc:close ", styles.dim)),
+                .title(Span::styled(format!(" MAĞAZA · {category} "), styles.title))
+                .title_bottom(Span::styled(
+                    " h/l: kategori · j/k: seç · enter: kur/aç · esc: kapat ",
+                    styles.dim,
+                )),
         ),
         area,
     );
@@ -1347,50 +1784,99 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, b"").unwrap();
         }
-        let app = App::new_offline(dir.path()).unwrap();
+        let mut app = App::new_offline(dir.path()).unwrap();
+        app.glyphs = Glyphs::UNICODE;
         (dir, app)
+    }
+
+    fn render(app: &mut App, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, app)).unwrap();
+        buffer_text(&terminal)
     }
 
     fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
         let buffer = terminal.backend().buffer();
         let mut text = String::new();
         for y in 0..buffer.area.height {
+            let mut line = String::new();
             for x in 0..buffer.area.width {
                 if let Some(cell) = buffer.cell((x, y)) {
-                    text.push_str(cell.symbol());
+                    line.push_str(cell.symbol());
                 }
             }
+            text.push_str(line.trim_end());
             text.push('\n');
         }
         text
     }
 
-    #[test]
-    fn draws_panels_tracks_and_hints() {
-        let (_dir, mut app) = test_app();
-        let backend = TestBackend::new(100, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+    /// Görsel regresyon: `src/snapshots/<ad>.txt` ile karşılaştırır.
+    /// `PMUSIC_UPDATE_SNAPSHOTS=1` ya da dosya yoksa yazar.
+    fn assert_snapshot(name: &str, text: &str) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/snapshots")
+            .join(format!("{name}.txt"));
+        let update = std::env::var_os("PMUSIC_UPDATE_SNAPSHOTS").is_some();
+        if update || !path.exists() {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            return;
+        }
+        let expected = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            text, expected,
+            "{name} değişti; bilinçliyse PMUSIC_UPDATE_SNAPSHOTS=1 ile güncelleyin"
+        );
+    }
 
-        let text = buffer_text(&terminal);
-        assert!(text.contains("pmusic"), "başlık çizilmeli:\n{text}");
-        assert!(text.contains("COLLECTIONS"), "sol panel başlığı");
-        assert!(text.contains("TRACKS"), "sağ panel başlığı");
-        assert!(text.contains("So What"), "parça adı görünmeli");
-        assert!(text.contains("Jazz"), "klasör adı görünmeli");
-        assert!(text.contains("NOW PLAYING"), "oynatma kutusu");
-        assert!(text.contains("yardım"), "kısayol ipuçları görünmeli");
-        assert!(text.contains("╭"), "yuvarlak kenarlık");
+    #[test]
+    fn snapshots_at_standard_sizes() {
+        for (width, height) in [(80, 24), (100, 30), (120, 34), (160, 40)] {
+            let (_dir, mut app) = test_app();
+            app.focus_tracks();
+            let text = render(&mut app, width, height);
+            assert_snapshot(&format!("library-{width}x{height}"), &text);
+        }
+        let (_dir, mut app) = test_app();
+        app.glyphs = Glyphs::ASCII;
+        let text = render(&mut app, 80, 24);
+        for glyph in ["─", "│", "▶", "━", "●", "♪", "·", "›", "╭", "♫", "▏"] {
+            assert!(
+                !text.contains(glyph),
+                "ASCII kipinde {glyph} olmamalı:\n{text}"
+            );
+        }
+        assert_snapshot("library-80x24-ascii", &text);
+
+        let (_dir, mut app) = test_app();
+        app.set_view(View::Queue);
+        assert_snapshot("queue-80x24", &render(&mut app, 80, 24));
+
+        // Çalan parça: oynatıcı satırı ve liste işareti.
+        let (_dir, mut app) = test_app();
+        app.focus_tracks();
+        app.play_selected();
+        assert_snapshot("playing-100x30", &render(&mut app, 100, 30));
+    }
+
+    #[test]
+    fn draws_tabs_lists_player_and_hints() {
+        let (_dir, mut app) = test_app();
+        let text = render(&mut app, 100, 30);
+        assert!(text.contains("pmusic"), "{text}");
+        assert!(text.contains("1 Kütüphane") && text.contains("2 Kuyruk"));
+        assert!(text.contains("Klasörler"));
+        assert!(text.contains("So What"));
+        assert!(text.contains("Jazz"));
+        assert!(text.contains("yardım"), "kısayol ipuçları");
+        assert!(!text.contains('╭'), "ana görünümde kutu yok");
     }
 
     #[test]
     fn wide_layout_adds_album_panel_and_columns() {
         let (_dir, mut app) = test_app();
-        let area = Rect::new(0, 0, 140, 34);
-        let areas = layout(area);
-        assert!(areas.album.is_some(), "geniş terminalde albüm paneli");
-
-        // Arka plan taramasının sonucunu taklit et: sanatçı ve süre kolonları.
+        assert!(layout(Rect::new(0, 0, 140, 34)).album.is_some());
         let track = app.current_tracks()[0].clone();
         app.probe.insert_for_test(
             &track.path,
@@ -1404,67 +1890,171 @@ mod tests {
                 ..Default::default()
             },
         );
+        let text = render(&mut app, 140, 34);
+        assert!(text.contains("Albüm"));
+        assert!(text.contains("Miles Davis"));
+        assert!(text.contains("9:05"));
 
-        let backend = TestBackend::new(140, 34);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
-        let text = buffer_text(&terminal);
-        assert!(text.contains("ALBUM"), "albüm paneli başlığı");
-        assert!(text.contains("Miles Davis"), "sanatçı kolonu");
-        assert!(text.contains("9:05"), "süre kolonu");
+        app.set_album_panel(false);
+        let text = render(&mut app, 140, 34);
+        assert!(!text.contains("Albüm"), "kapatılan panel çizilmez");
+        assert_eq!(app.art_target, None, "kapalı panel kapak işi istemez");
     }
 
     #[test]
     fn narrow_and_tiny_layouts_do_not_panic() {
         let (_dir, mut app) = test_app();
-        for (width, height) in [(90, 24), (60, 16), (40, 10), (20, 6), (12, 4)] {
-            let backend = TestBackend::new(width, height);
-            let mut terminal = Terminal::new(backend).unwrap();
-            terminal.draw(|frame| draw(frame, &mut app)).unwrap();
-            assert!(layout(Rect::new(0, 0, width, height)).album.is_none());
+        for view in View::ALL {
+            app.set_view(view);
+            for (width, height) in [
+                (90, 24),
+                (60, 16),
+                (40, 10),
+                (20, 6),
+                (12, 4),
+                (5, 2),
+                (1, 1),
+            ] {
+                render(&mut app, width, height);
+            }
         }
     }
 
     #[test]
-    fn help_and_queue_overlays_render() {
-        let (_dir, mut app) = test_app();
-        app.show_help = true;
-        app.open_queue();
-        let backend = TestBackend::new(100, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
-        let text = buffer_text(&terminal);
-        assert!(text.contains("YARDIM"));
-        assert!(text.contains("blackjack"));
-
-        app.show_help = false;
-        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
-        let text = buffer_text(&terminal);
-        assert!(text.contains("QUEUE"));
+    fn virtual_list_renders_only_visible_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Büyük");
+        fs::create_dir_all(&folder).unwrap();
+        for index in 0..500 {
+            fs::write(folder.join(format!("{index:03} parça.mp3")), b"").unwrap();
+        }
+        let mut app = App::new_offline(dir.path()).unwrap();
+        app.focus_tracks();
+        for _ in 0..250 {
+            app.move_down();
+        }
+        let text = render(&mut app, 100, 30);
+        assert!(text.contains("250 parça"), "seçim görünür olmalı:\n{text}");
+        assert!(!text.contains("000 parça"), "pencere dışı satır çizilmez");
+        let offset = app.track_state.offset();
+        assert!(offset > 200 && offset <= 250, "ofset {offset}");
     }
 
     #[test]
-    fn search_footer_shows_result_count() {
+    fn scroll_offset_keeps_selection_visible_without_jumping() {
+        assert_eq!(scroll_offset(10, 3, 20, 0), 0);
+        assert_eq!(scroll_offset(100, 50, 10, 0), 41);
+        assert_eq!(
+            scroll_offset(100, 45, 10, 41),
+            41,
+            "görünürse ofset korunur"
+        );
+        assert_eq!(scroll_offset(100, 10, 10, 41), 10);
+        assert_eq!(scroll_offset(100, 99, 10, 95), 90);
+        assert_eq!(scroll_offset(5, 0, 0, 3), 0);
+    }
+
+    #[test]
+    fn help_is_searchable_and_shows_remapped_keys() {
+        let (_dir, mut app) = test_app();
+        app.open_help();
+        let text = render(&mut app, 100, 34);
+        assert!(text.contains("YARDIM"));
+        assert!(text.contains("yukarı"), "ilk satırlar görünür");
+        assert!(
+            text.contains("daha fazlası"),
+            "sığmayan satırlar için kaydırma ipucu"
+        );
+        app.help_scroll = 100;
+        let text = render(&mut app, 100, 34);
+        assert!(
+            text.contains("blackjack"),
+            "kaydırınca son satırlar görünür:\n{text}"
+        );
+        app.help_scroll = 0;
+        app.help_filter = "kuyruk".into();
+        let rows = help_rows(&app);
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|(keys, description, name)| {
+            format!("{keys} {description} {name}")
+                .to_lowercase()
+                .contains('k')
+        }));
+        assert!(rows[0].1.contains("kuyruk"), "{rows:?}");
+    }
+
+    #[test]
+    fn command_palette_lists_matches_with_summaries() {
+        let (_dir, mut app) = test_app();
+        app.open_command();
+        for ch in "the".chars() {
+            app.command_push(ch);
+        }
+        let text = render(&mut app, 100, 30);
+        assert!(text.contains(":theme"), "{text}");
+        assert!(text.contains("Switch theme"));
+    }
+
+    #[test]
+    fn queue_and_stats_views_render() {
+        let (_dir, mut app) = test_app();
+        app.focus_tracks();
+        app.enqueue_selected();
+        app.set_view(View::Queue);
+        let text = render(&mut app, 100, 30);
+        assert!(
+            text.contains("Kuyruk") && text.contains("So What"),
+            "{text}"
+        );
+        app.set_view(View::Stats);
+        // Çevrimdışı uygulamada istatistik deposu yok; görünüm bildirimle kalır.
+        render(&mut app, 100, 30);
+    }
+
+    #[test]
+    fn search_status_shows_result_count() {
         let (_dir, mut app) = test_app();
         app.open_search();
         app.set_search_input("fade");
-        let backend = TestBackend::new(100, 30);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
-        let text = buffer_text(&terminal);
+        let text = render(&mut app, 100, 30);
         assert!(text.contains("/fade"));
         assert!(text.contains("1 sonuç"));
     }
 
     #[test]
-    fn footer_hints_follow_focus() {
+    fn errors_get_hints() {
+        assert!(
+            hint_for("audio: ses cihazı açılamadı: x")
+                .unwrap()
+                .contains("PipeWire")
+        );
+        assert!(hint_for("yt-dlp: not found").is_some());
+        assert!(hint_for("queue cleared").is_none());
+        let (_dir, mut app) = test_app();
+        app.notify("ui.json okunamadı (bozuk)");
+        let text = render(&mut app, 160, 30);
+        assert!(text.contains("ipucu"), "{text}");
+    }
+
+    #[test]
+    fn footer_hints_follow_focus_and_keymap() {
         let (_dir, mut app) = test_app();
         app.focus_tracks();
-        let hints = footer_hints(&app);
-        assert!(hints.iter().any(|(_, label)| *label == "duraklat"));
+        assert!(
+            footer_hints(&app)
+                .iter()
+                .any(|(_, label)| *label == "duraklat")
+        );
         app.focus_folders();
-        let hints = footer_hints(&app);
-        assert!(hints.iter().any(|(_, label)| *label == "aç"));
+        assert!(footer_hints(&app).iter().any(|(_, label)| *label == "aç"));
+        let mut overrides = std::collections::BTreeMap::new();
+        overrides.insert("search".to_string(), "ctrl+f".to_string());
+        app.keymap = crate::keys::KeyMap::new(&overrides).0;
+        assert!(
+            footer_hints(&app)
+                .iter()
+                .any(|(key, label)| key == "ctrl+f" && *label == "ara")
+        );
     }
 
     #[test]
@@ -1475,9 +2065,19 @@ mod tests {
             path: "/tmp/so what.mp3".into(),
             ext: ".mp3".into(),
         };
-        let line = track_row(&styles, 0, &track, None, true, false, 60);
+        let columns = track_columns(60);
+        let line = track_row(
+            &styles,
+            &Glyphs::UNICODE,
+            0,
+            &track,
+            None,
+            true,
+            false,
+            columns,
+        );
         let total: usize = line.spans.iter().map(|span| width(&span.content)).sum();
-        assert_eq!(total, 60);
+        assert_eq!(total, 61, "baştaki boşluk + 60 sütun");
         assert!(
             line.spans
                 .iter()
@@ -1488,14 +2088,12 @@ mod tests {
 
     #[test]
     fn layout_switches_to_wide_mode_at_threshold() {
-        let narrow = layout(Rect::new(0, 0, 109, 30));
-        assert!(narrow.album.is_none());
-        assert!(narrow.tracks.width > 0);
+        assert!(layout(Rect::new(0, 0, 109, 30)).album.is_none());
         let wide = layout(Rect::new(0, 0, 110, 30));
         assert!(wide.album.is_some());
-        assert!(wide.tracks.width >= 24);
-        let short = layout(Rect::new(0, 0, 140, 14));
-        assert!(short.album.is_none(), "kısa gövdede albüm paneli açılmaz");
+        assert!(wide.tracks.width >= 10);
+        assert!(layout(Rect::new(0, 0, 140, 14)).album.is_none());
+        assert!(layout_with(Rect::new(0, 0, 140, 34), false).album.is_none());
     }
 
     #[test]

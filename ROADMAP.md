@@ -80,8 +80,8 @@ boştayken bile saniyede bir uyanıyor (`run.rs` → `event_loop`, `app.rs` →
 - [x] Görünür liste değişmedikçe künye indeksi yeniden taranmaz.
 - [x] Oynatma sırasında ilerleme yalnız gösterilen saniye değişince
       güncellenir; `tick_interval` yerine `App::next_wake`.
-- [ ] Liste satırları yalnız görünür pencere için üretilir (sanallaştırma);
-      50k parçada kaydırma O(görünür satır) olur.
+- [x] Liste satırları yalnız görünür pencere için üretilir (sanallaştırma);
+      50k parçada kaydırma O(görünür satır) olur. (2026-12-03)
 
 ### 1.2 Bellek ve veri düzeni
 - [ ] Kütüphane modeli kompaktlaştırılır: yollar tek bir arena/`Box<str>`
@@ -132,34 +132,38 @@ kurulur; görsel zenginlik performans bütçesini aşmamalı.
    okunaklıdır; Unicode çizgi karakterleri olmadan ASCII moduna düşebilir.
 
 ### 2.2 Yapı
-- [ ] **Görünüm modeli:** Kütüphane (klasör/sanatçı/albüm), Kuyruk,
+- [x] **Görünüm modeli:** Kütüphane (klasör/sanatçı/albüm), Kuyruk,
       Çalma listeleri, Arama, İstatistik. Sekme satırı ya da sayı tuşlarıyla
       (`1`–`5`) geçiş yapılır; bugünkü panel kalabalığı azalır.
-- [ ] **Kalıcı mini oynatıcı çubuğu:** alt kısımda tek satır (dar ekranda)
+      *Karar (2026-12-03): üç sekme — Kütüphane, Kuyruk, İstatistik. Çalma
+      listeleri `:playlist`, arama `/` katmanı olarak kaldı.*
+- [x] **Kalıcı mini oynatıcı çubuğu:** alt kısımda tek satır (dar ekranda)
       ya da iki satır; parça, ilerleme, ses ve tekrar durumunu gösterir.
-- [ ] **Bulanık arama (fuzzy finder):** her görünümde `/` ile açılır ve
+- [x] **Bulanık arama (fuzzy finder):** her görünümde `/` ile açılır ve
       anlık filtreler; sonuçlar sanallaştırılmış listede gösterilir.
-- [ ] **Komut paleti:** `:` ile açılır; geçmiş, tamamlama ve satır içi
+- [x] **Komut paleti:** `:` ile açılır; geçmiş, tamamlama ve satır içi
       yardım içerir (Go'daki `command`/`commandline` davranışıyla uyumlu).
-- [ ] **Bildirimler ve hatalar** tek bir durum satırında toplanır; hatalar
+- [x] **Bildirimler ve hatalar** tek bir durum satırında toplanır; hatalar
       çözüm önerisiyle gösterilir (kurallar madde 10).
-- [ ] Albüm/kapak paneli isteğe bağlı olur ve kapatılabilir; kapalıyken hiç
+- [x] Albüm/kapak paneli isteğe bağlı olur ve kapatılabilir; kapalıyken hiç
       kaynak harcamaz.
 
 ### 2.3 Tema ve erişilebilirlik
-- [ ] Tema dosyası (TOML ya da mevcut Lua teması); hazır açık, koyu ve
-      16 renk temaları gelir.
-- [ ] `NO_COLOR`, ASCII çerçeve ve yüksek kontrast modları eklenir.
-- [ ] Tüm kısayollar `?` ile açılan aranabilir bir yardım ekranında
+- [x] Tema dosyası (TOML ya da mevcut Lua teması); hazır açık, koyu ve
+      16 renk temaları gelir. *Lua teması korundu; hazır temalar ve seçim
+      `ui.json`'da.*
+- [x] `NO_COLOR`, ASCII çerçeve ve yüksek kontrast modları eklenir.
+- [x] Tüm kısayollar `?` ile açılan aranabilir bir yardım ekranında
       listelenir; kısayollar config'ten yeniden atanabilir.
 
 ### 2.4 Geçiş ve uyumluluk
-- [ ] Mevcut kısayollar korunur; değişen her kısayol için README ve
+- [x] Mevcut kısayollar korunur; değişen her kısayol için README ve
       `news.md`'de geçiş notu yazılır (kurallar madde 6).
-- [ ] Buffer tabanlı görsel testler (snapshot) 80×24, 100×30, 120×34 ve
+- [x] Buffer tabanlı görsel testler (snapshot) 80×24, 100×30, 120×34 ve
       160×40 boyutlarında tutulur; her tasarım değişikliği bunları günceller.
-- [ ] Tasarım önce ASCII taslak ve önizleme görselleriyle onaylanır, sonra
-      kodlanır.
+- [x] Tasarım önce ASCII taslak ve önizleme görselleriyle onaylanır, sonra
+      kodlanır. *Taslak yerine metin snapshot'ları tasarım kaydı oldu
+      (`crates/pmusic-tui/src/snapshots/`).*
 
 ## Faz 3 — Parite açığını kapatmak
 

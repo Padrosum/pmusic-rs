@@ -25,7 +25,9 @@ use pmusic_search::{Downloader, InputKind, ResultItem as OnlineResult, YouTube, 
 use serde::{Deserialize, Serialize};
 
 use crate::command::{self, History, Outcome};
+use crate::keys::KeyMap;
 use crate::theme::{Styles, Theme};
+use crate::ui::{Glyphs, UiPrefs, View, fuzzy_score};
 use crate::wake::Waker;
 
 const NOTIFY_TTL: Duration = Duration::from_secs(5);
@@ -128,6 +130,9 @@ struct EnabledStoreItems {
 pub struct StatsView {
     pub title: String,
     pub lines: Vec<String>,
+    /// `all`, `week` ya da `today`; sanatçı görünümünde de dönem seçilebilir.
+    pub period: String,
+    pub artist: Option<String>,
 }
 
 enum OnlineJobResult {
@@ -142,29 +147,49 @@ enum OnlineJobResult {
     },
 }
 
-/// Kütüphane üzerinde metin araması; ad, klasör ve yol üzerinde küçük harf
-/// duyarsız alt dize eşleşmesi (Go `currentTracks` arama dalının karşılığı).
-pub fn filter_tracks(folders: &[Folder], query: &str) -> Vec<Track> {
-    let needle = query.to_lowercase();
-    if needle.is_empty() {
+/// Kütüphane üzerinde bulanık arama: parça adı, klasör adı ve (varsa)
+/// katalog metni. Sonuçlar en iyi eşleşmeden başlayarak sıralanır; eşit
+/// puanlılar kütüphane sırasını korur.
+///
+/// Her klasör bir kez gezilir: büyük kütüphanede her tuş vuruşunda çalıştığı
+/// için parça başına iş sabit tutulur.
+pub fn search_tracks(
+    folders: &[Folder],
+    catalog: Option<&CatalogOverlay>,
+    query: &str,
+) -> Vec<Track> {
+    if query.trim().is_empty() {
         return Vec::new();
     }
-    let mut out = Vec::new();
+    let mut scored: Vec<(i32, &Track)> = Vec::new();
+    let mut combined = String::new();
     for folder in folders {
         for track in &folder.tracks {
-            let haystack = format!(
-                "{} {} {}",
-                track.name,
-                folder.name,
-                track.path.to_string_lossy()
-            )
-            .to_lowercase();
-            if haystack.contains(&needle) {
-                out.push(track.clone());
+            let mut best = fuzzy_score(query, &track.name);
+            if best.is_none() {
+                combined.clear();
+                combined.push_str(&folder.name);
+                combined.push(' ');
+                combined.push_str(&track.name);
+                best = fuzzy_score(query, &combined).map(|score| score - 4);
+            }
+            if best.is_none()
+                && let Some(catalog) = catalog
+            {
+                best = fuzzy_score(query, &catalog.search_text(&track.path)).map(|score| score - 8);
+            }
+            if let Some(score) = best {
+                scored.push((score, track));
             }
         }
     }
-    out
+    scored.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    scored.into_iter().map(|(_, track)| track.clone()).collect()
+}
+
+/// Katalogsuz bulanık arama (geriye uyum için korunan giriş noktası).
+pub fn filter_tracks(folders: &[Folder], query: &str) -> Vec<Track> {
+    search_tracks(folders, None, &query.to_lowercase())
 }
 
 pub struct App {
@@ -254,6 +279,15 @@ pub struct App {
     pub should_quit: bool,
     pub theme: Theme,
     pub styles: Styles,
+    /// `ui.json` tercihleri; dosya okunamadıysa yol `None` kalır ve bozuk
+    /// dosya ezilmez.
+    pub prefs: UiPrefs,
+    prefs_path: Option<PathBuf>,
+    pub keymap: KeyMap,
+    pub glyphs: Glyphs,
+    /// Yardım ekranındaki arama metni ve kaydırma.
+    pub help_filter: String,
+    pub help_scroll: usize,
 
     notification: Option<Notification>,
     watcher: Option<notify::RecommendedWatcher>,
@@ -279,8 +313,23 @@ impl App {
             app.notify(format!("lua: {err}"));
         }
         app.theme = lua.theme().into();
-        app.styles = Styles::from_theme(&app.theme);
         app.lua_engine = Some(lua);
+        let prefs_path = UiPrefs::default_path();
+        match UiPrefs::load(prefs_path.as_ref()) {
+            Ok(prefs) => {
+                app.prefs = prefs;
+                app.prefs_path = prefs_path;
+            }
+            Err(err) => app.notify(format!(
+                "ui.json okunamadı ({err}); varsayılanlar kullanılıyor, dosya değiştirilmedi"
+            )),
+        }
+        let (keymap, key_errors) = KeyMap::new(&app.prefs.keys);
+        app.keymap = keymap;
+        if let Some(error) = key_errors.first() {
+            app.notify(format!("ui.json keys: {error}"));
+        }
+        app.apply_style_prefs();
         match listening_default_path() {
             Ok(path) => match ListenStore::load(&path) {
                 Ok(store) => app.listening = Some(store),
@@ -385,6 +434,16 @@ impl App {
             should_quit: false,
             styles: Styles::from_theme(&theme),
             theme,
+            prefs: UiPrefs::default(),
+            prefs_path: None,
+            keymap: KeyMap::default(),
+            glyphs: if UiPrefs::ascii_forced() {
+                Glyphs::ASCII
+            } else {
+                Glyphs::UNICODE
+            },
+            help_filter: String::new(),
+            help_scroll: 0,
             notification: None,
             watcher: None,
             watch_rx: None,
@@ -1302,32 +1361,9 @@ impl App {
         if query == self.search_query {
             return;
         }
-        self.search_query = query;
-        let needle = self.search_input.to_lowercase();
+        self.search_query.clone_from(&query);
         self.meta_view_key = None;
-        self.search_results =
-            self.folders
-                .iter()
-                .flat_map(|folder| folder.tracks.iter())
-                .filter(|track| {
-                    let basic = format!(
-                        "{} {} {}",
-                        track.name,
-                        self.folders
-                            .iter()
-                            .find(|f| f.tracks.iter().any(|item| item.path == track.path))
-                            .map(|f| f.name.as_str())
-                            .unwrap_or(""),
-                        track.path.display()
-                    )
-                    .to_lowercase();
-                    basic.contains(&needle)
-                        || self.catalog.as_ref().is_some_and(|catalog| {
-                            catalog.search_text(&track.path).contains(&needle)
-                        })
-                })
-                .cloned()
-                .collect();
+        self.search_results = search_tracks(&self.folders, self.catalog.as_ref(), &query);
         self.track_idx = 0;
     }
 
@@ -1378,6 +1414,17 @@ impl App {
 
     pub fn close_queue(&mut self) {
         self.show_queue = false;
+    }
+
+    /// Kuyrukta seçili parçayı çıkarır.
+    pub fn queue_remove_selected(&mut self) {
+        if self.queue_cursor >= self.queue.len() {
+            return;
+        }
+        let removed = self.queue.remove(self.queue_cursor);
+        self.queue_cursor = self.queue_cursor.min(self.queue.len().saturating_sub(1));
+        self.save_queue();
+        self.notify(format!("kuyruktan çıkarıldı: {}", removed.name));
     }
 
     pub fn queue_clear(&mut self) {
@@ -1836,9 +1883,11 @@ impl App {
                 .iter()
                 .map(|command| command.help_line())
                 .collect(),
-            "keys" => crate::render::help_rows()
+            "keys" => self
+                .keymap
+                .help_rows()
                 .iter()
-                .map(|(key, label)| format!("{key:<14} {label}"))
+                .map(|(key, label, _)| format!("{key:<14} {label}"))
                 .collect(),
             name => match command::find(name) {
                 Some(command) => vec![
@@ -1900,6 +1949,118 @@ impl App {
         self.should_quit = true;
     }
 
+    // ---- Görünümler ve tercihler ----
+
+    /// Etkin sekme; kuyruk ve istatistik görünümleri mevcut durum
+    /// alanlarından türetilir.
+    pub fn current_view(&self) -> View {
+        if self.stats_view.is_some() {
+            View::Stats
+        } else if self.show_queue {
+            View::Queue
+        } else {
+            View::Library
+        }
+    }
+
+    pub fn set_view(&mut self, view: View) {
+        match view {
+            View::Library => {
+                self.show_queue = false;
+                self.stats_view = None;
+            }
+            View::Queue => {
+                self.stats_view = None;
+                self.open_queue();
+            }
+            View::Stats => {
+                self.show_queue = false;
+                if self.stats_view.is_none() {
+                    self.open_stats("all", None);
+                }
+            }
+        }
+    }
+
+    /// Tema, renk ve glif tercihlerini uygular (`NO_COLOR` her şeyi ezer).
+    pub fn apply_style_prefs(&mut self) {
+        self.styles = Styles::resolve(&self.prefs.theme, &self.theme, UiPrefs::no_color());
+        self.glyphs = if self.prefs.ascii || UiPrefs::ascii_forced() {
+            Glyphs::ASCII
+        } else {
+            Glyphs::UNICODE
+        };
+    }
+
+    fn save_prefs(&mut self) {
+        if let Err(err) = self.prefs.save(self.prefs_path.as_ref()) {
+            self.notify(format!("ui.json kaydedilemedi: {err}"));
+        }
+    }
+
+    /// Tercih dosyası yolunu ayarlar (testler ve özel kurulumlar).
+    pub fn set_prefs_path(&mut self, path: Option<PathBuf>) {
+        self.prefs_path = path;
+    }
+
+    pub fn set_theme(&mut self, name: &str) -> Result<(), String> {
+        if !crate::theme::PRESETS
+            .iter()
+            .any(|(known, _)| *known == name)
+        {
+            let names: Vec<&str> = crate::theme::PRESETS
+                .iter()
+                .map(|(known, _)| *known)
+                .collect();
+            return Err(format!(
+                "bilinmeyen tema: {name} (seçenekler: {})",
+                names.join(", ")
+            ));
+        }
+        self.prefs.theme = if name == "lua" {
+            String::new()
+        } else {
+            name.to_string()
+        };
+        self.apply_style_prefs();
+        self.save_prefs();
+        Ok(())
+    }
+
+    pub fn set_ascii(&mut self, enabled: bool) {
+        self.prefs.ascii = enabled;
+        self.apply_style_prefs();
+        self.save_prefs();
+    }
+
+    pub fn set_album_panel(&mut self, enabled: bool) {
+        self.prefs.album_panel = enabled;
+        if !enabled {
+            self.art_target = None;
+        }
+        self.save_prefs();
+    }
+
+    pub fn toggle_album_panel(&mut self) {
+        self.set_album_panel(!self.prefs.album_panel);
+        self.notify(if self.prefs.album_panel {
+            "albüm paneli açık (geniş terminalde)"
+        } else {
+            "albüm paneli kapalı"
+        });
+    }
+
+    pub fn open_help(&mut self) {
+        self.help_filter.clear();
+        self.help_scroll = 0;
+        self.show_help = true;
+    }
+
+    pub fn close_help(&mut self) {
+        self.help_filter.clear();
+        self.show_help = false;
+    }
+
     pub fn reload_lua(&mut self) {
         if self.lua_engine.is_none() {
             let mut lua = LuaEngine::new();
@@ -1910,7 +2071,7 @@ impl App {
             match lua.load() {
                 Ok(()) => {
                     self.theme = lua.theme().into();
-                    self.styles = Styles::from_theme(&self.theme);
+                    self.apply_style_prefs();
                     self.notify("lua reloaded");
                 }
                 Err(err) => self.notify(format!("lua error: {err}")),
@@ -1952,6 +2113,7 @@ impl App {
                 _ => store.all_time(),
             }
         };
+        let artist_name = artist.clone();
         let title = artist
             .map(|name| format!("STATS · ARTIST · {name}"))
             .unwrap_or_else(|| format!("STATS · {}", period.to_uppercase()));
@@ -1981,7 +2143,26 @@ impl App {
             lines.push("No listening data yet.".into());
         }
         self.stats_scroll = 0;
-        self.stats_view = Some(StatsView { title, lines });
+        self.stats_view = Some(StatsView {
+            title,
+            lines,
+            period: period.to_string(),
+            artist: artist_name,
+        });
+    }
+
+    /// İstatistik sekmesinde dönemler arasında gezinir: tümü → hafta → bugün.
+    pub fn stats_cycle_period(&mut self, delta: i32) {
+        const PERIODS: [&str; 3] = ["all", "week", "today"];
+        let Some(view) = self.stats_view.as_ref() else {
+            return;
+        };
+        let current = PERIODS
+            .iter()
+            .position(|period| *period == view.period)
+            .unwrap_or(0) as i32;
+        let next = (current + delta).rem_euclid(PERIODS.len() as i32) as usize;
+        self.open_stats(PERIODS[next], None);
     }
 
     pub fn close_stats(&mut self) {
@@ -2308,6 +2489,54 @@ mod tests {
             .next_wake(now)
             .expect("bildirim süresi dolunca uyanmalı");
         assert!(wake > now && wake <= now + NOTIFY_TTL + Duration::from_secs(1));
+    }
+
+    #[test]
+    fn fuzzy_search_ranks_best_match_first() {
+        let (_dir, mut app) = app();
+        app.open_search();
+        app.set_search_input("bg");
+        let names: Vec<String> = app
+            .current_tracks()
+            .iter()
+            .map(|track| track.name.clone())
+            .collect();
+        assert_eq!(
+            names.first().map(String::as_str),
+            Some("01 Blue in Green"),
+            "{names:?}"
+        );
+        app.set_search_input("zzzz");
+        assert!(app.current_tracks().is_empty());
+    }
+
+    #[test]
+    fn views_switch_and_derive_from_state() {
+        let (_dir, mut app) = app();
+        assert_eq!(app.current_view(), View::Library);
+        app.set_view(View::Queue);
+        assert_eq!(app.current_view(), View::Queue);
+        app.set_view(View::Library);
+        assert_eq!(app.current_view(), View::Library);
+        assert!(!app.show_queue);
+    }
+
+    #[test]
+    fn prefs_persist_theme_ascii_and_album() {
+        let (dir, mut app) = app();
+        let path = dir.path().join("ui.json");
+        app.set_prefs_path(Some(path.clone()));
+        app.set_theme("acik").unwrap();
+        assert!(app.set_theme("yok").is_err());
+        app.set_ascii(true);
+        assert_eq!(app.glyphs.playing, Glyphs::ASCII.playing);
+        app.toggle_album_panel();
+        let saved = UiPrefs::load(Some(&path)).unwrap();
+        assert_eq!(saved.theme, "acik");
+        assert!(saved.ascii);
+        assert!(!saved.album_panel);
+        app.set_theme("lua").unwrap();
+        assert_eq!(UiPrefs::load(Some(&path)).unwrap().theme, "");
     }
 
     #[test]

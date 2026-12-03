@@ -236,6 +236,42 @@ pub fn commands() -> &'static [Command] {
                 &[],
                 art,
             ),
+            command(
+                "theme",
+                &["tema"],
+                "Interface",
+                "Switch theme (koyu, acik, kontrast, 16renk, renksiz, lua)",
+                ":theme <name>",
+                &["koyu", "acik", "kontrast", "16renk", "renksiz", "lua"],
+                theme,
+            ),
+            command(
+                "ascii",
+                &[],
+                "Interface",
+                "Use ASCII-only borders and symbols",
+                ":ascii on|off",
+                &["on", "off"],
+                ascii,
+            ),
+            command(
+                "album",
+                &[],
+                "Interface",
+                "Show or hide the album/cover panel",
+                ":album on|off",
+                &["on", "off"],
+                album,
+            ),
+            command(
+                "view",
+                &["v"],
+                "Interface",
+                "Switch view (library, queue, stats)",
+                ":view library|queue|stats",
+                &["library", "queue", "stats"],
+                view,
+            ),
         ]
     })
 }
@@ -568,6 +604,64 @@ fn who(_app: &mut App, _: &ParsedCommand) -> Result<Outcome, String> {
     ))
 }
 
+fn on_off(value: Option<&str>, current: bool) -> Result<bool, String> {
+    match value {
+        None => Ok(!current),
+        Some("on" | "açık" | "acik" | "1" | "true") => Ok(true),
+        Some("off" | "kapalı" | "kapali" | "0" | "false") => Ok(false),
+        Some(other) => Err(format!("on ya da off bekleniyor: {other}")),
+    }
+}
+
+fn theme(app: &mut App, cmd: &ParsedCommand) -> Result<Outcome, String> {
+    let Some(name) = cmd.arg(0) else {
+        let current = if app.prefs.theme.is_empty() {
+            "lua"
+        } else {
+            app.prefs.theme.as_str()
+        };
+        let names: Vec<&str> = crate::theme::PRESETS
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        return Ok(Outcome::Message(format!(
+            "tema: {current} · seçenekler: {}",
+            names.join(", ")
+        )));
+    };
+    app.set_theme(name)?;
+    Ok(Outcome::Message(format!("tema: {name}")))
+}
+
+fn ascii(app: &mut App, cmd: &ParsedCommand) -> Result<Outcome, String> {
+    let enabled = on_off(cmd.arg(0), app.prefs.ascii)?;
+    app.set_ascii(enabled);
+    Ok(Outcome::Message(format!(
+        "ascii: {}",
+        if enabled { "açık" } else { "kapalı" }
+    )))
+}
+
+fn album(app: &mut App, cmd: &ParsedCommand) -> Result<Outcome, String> {
+    let enabled = on_off(cmd.arg(0), app.prefs.album_panel)?;
+    app.set_album_panel(enabled);
+    Ok(Outcome::Message(format!(
+        "albüm paneli: {}",
+        if enabled { "açık" } else { "kapalı" }
+    )))
+}
+
+fn view(app: &mut App, cmd: &ParsedCommand) -> Result<Outcome, String> {
+    let view = match cmd.arg(0).unwrap_or("library") {
+        "library" | "kutuphane" | "kütüphane" | "1" => crate::ui::View::Library,
+        "queue" | "kuyruk" | "2" => crate::ui::View::Queue,
+        "stats" | "istatistik" | "3" => crate::ui::View::Stats,
+        other => return Err(format!("bilinmeyen görünüm: {other}")),
+    };
+    app.set_view(view);
+    Ok(Outcome::None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -615,6 +709,7 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "eksik komut: {expected}");
         }
-        assert_eq!(commands().len(), 22);
+        // Go'nun 22 komutu + arayüz komutları (theme, ascii, album, view).
+        assert_eq!(commands().len(), 26);
     }
 }
