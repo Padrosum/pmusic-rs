@@ -49,11 +49,13 @@ durumu ve bilinen farklılıklar açıkça tutulur.
   öğeyi tek başına ve arka planda indirebilir (Go `pmusic -s` ister); `Esc`
   iptal eder. Süren bir HTTP isteği kesilemez, en çok 15 sn'de biter ve
   sonucu yazılmaz.
-- `systemd-inhibit` screen idle'ını engeller; Go'nun doğrudan D-Bus
-  ScreenSaver cookie API'si değil (Faz 5).
+- Ekran koruyucu Go gibi D-Bus ScreenSaver cookie API'siyle engellenir
+  (`mpris` özelliği); hizmet yoksa `systemd-inhibit` yedeği kullanılır.
 - Cover online cache dosyası iTunes yanıtından alınır; embedded/folder/cache
   önceliği korunur. chafa bulunmaması yalnız `:art` görünümünü etkiler.
-- Rodio destekli ek formatlar (OGG/Opus/AAC) şimdilik açılmadı (Faz 5).
+- Rust, Go'dan fazlasını yapar: OGG/Vorbis ve AAC/M4A (`formats`), MPRIS,
+  gapless geçiş ve ReplayGain. Go'nun kütüphane taraması bu dosyaları
+  görmez; aynı `config.json`/kuyruk/istatistik dosyaları yine uyumludur.
 
 ## Kontroller
 

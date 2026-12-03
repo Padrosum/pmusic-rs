@@ -13,6 +13,7 @@ pub mod blackjack;
 pub mod command;
 pub mod inhibit;
 pub mod keys;
+pub mod mpris;
 pub mod probe;
 pub mod render;
 pub mod run;

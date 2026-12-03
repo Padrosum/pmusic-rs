@@ -11,13 +11,14 @@ path = "src/main.rs"
 [features]
 # Varsayılan paket her şeyi içerir. `--no-default-features` yalnız yerel
 # oynatıcıyı derler (Lua, ağ, kapak, izleyici ve oyun yok).
-default = ["lua", "online", "cover", "watch", "games", "formats"]
+default = ["lua", "online", "cover", "watch", "games", "formats", "mpris"]
 lua = ["pmusic-tui/lua"]
 online = ["pmusic-tui/online", "pmusic-catalog/net"]
 cover = ["pmusic-tui/cover"]
 watch = ["pmusic-tui/watch"]
 games = ["pmusic-tui/games"]
 formats = ["pmusic-tui/formats", "pmusic-audio/formats"]
+mpris = ["pmusic-tui/mpris"]
 
 [dependencies]
 pmusic-audio = { path = "../pmusic-audio", default-features = false }

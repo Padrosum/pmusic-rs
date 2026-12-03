@@ -298,6 +298,17 @@ pub struct App {
 
     notification: Option<Notification>,
     watcher: Option<crate::watch::LibraryWatcher>,
+    /// Masaüstü medya kontrolleri; açıkken ekran engellemesini de taşır.
+    mpris: Option<crate::mpris::Mpris>,
+    /// D-Bus ScreenSaver yoksa `systemd-inhibit` yedeğine geçilir.
+    dbus_inhibit_failed: bool,
+    /// Her başlayan parçada artar (MPRIS `trackid`).
+    track_serial: u64,
+    /// Oynatıcı önceden yüklenen bu parçaya boşluksuz geçti; `start_playback`
+    /// onu yeniden açmaz.
+    gapless_pending: Option<PathBuf>,
+    /// Önden yüklenemeyen parça; aynı parça her tikte yeniden denenmez.
+    preload_failed: Option<PathBuf>,
     /// Bekleyen yeniden taramanın zamanı (debounce).
     rescan_at: Option<Instant>,
     inhibitor: crate::inhibit::Inhibitor,
@@ -314,6 +325,9 @@ impl App {
                 .set_cache_dir(pmusic_core::meta_cache::default_dir());
         }
         app.start_watcher();
+        if std::env::var_os("PMUSIC_NO_MPRIS").is_none() {
+            app.mpris = crate::mpris::Mpris::start(app.waker.clone());
+        }
         app.store_dir = config::app_dir();
         app.queue_path = config::queue_path();
         app.load_saved_queue();
@@ -456,6 +470,11 @@ impl App {
             help_scroll: 0,
             notification: None,
             watcher: None,
+            mpris: None,
+            dbus_inhibit_failed: false,
+            track_serial: 0,
+            gapless_pending: None,
+            preload_failed: None,
             rescan_at: None,
             inhibitor: crate::inhibit::Inhibitor::new(),
             queue_path: None,
@@ -721,7 +740,12 @@ impl App {
     }
 
     fn start_playback(&mut self, track: Track, fi: usize, ti: usize) {
+        let already_playing = self
+            .gapless_pending
+            .take_if(|path| *path == track.path)
+            .is_some();
         let started = match self.player.as_mut() {
+            Some(_) if already_playing => true,
             Some(player) => match player.play(&track.path) {
                 Ok(()) => true,
                 Err(err) => {
@@ -737,6 +761,7 @@ impl App {
         }
         self.now_folder = fi;
         self.now_track = ti;
+        self.track_serial += 1;
         self.now_playing = Some(track.clone());
         let metadata = pmusic_core::meta::read(&track.path);
         self.now_meta = metadata.clone();
@@ -825,6 +850,7 @@ impl App {
         self.probe.poll();
         self.artwork.poll();
         self.poll_store_job();
+        self.poll_mpris();
         if let Some(lua) = self.lua_engine.as_mut()
             && let Some(message) = lua.pop_notification()
         {
@@ -895,12 +921,8 @@ impl App {
                 lua.call_on_state_change(state_name);
             }
             match state {
-                State::Playing => {
-                    if let Err(err) = self.inhibitor.inhibit() {
-                        self.notify(format!("screen inhibit: {err}"));
-                    }
-                }
-                State::Paused | State::Stopped => self.inhibitor.uninhibit(),
+                State::Playing => self.set_screen_inhibit(true),
+                State::Paused | State::Stopped => self.set_screen_inhibit(false),
             }
         }
         let now = Local::now();
@@ -957,13 +979,27 @@ impl App {
             self.artwork.request(&path, width, height);
         }
 
-        let finished = self
+        let end = self
             .player
             .as_mut()
-            .map(Player::poll_finished)
-            .unwrap_or(false);
-        if finished {
-            self.on_track_finished();
+            .map(Player::poll_end)
+            .unwrap_or(pmusic_audio::TrackEnd::None);
+        match end {
+            pmusic_audio::TrackEnd::None => self.preload_next(),
+            pmusic_audio::TrackEnd::Finished => self.on_track_finished(),
+            pmusic_audio::TrackEnd::Advanced(path) => {
+                self.gapless_pending = Some(path);
+                self.on_track_finished();
+                // Önden yüklenen parça artık sıradaki değilse (kuyruk ya da
+                // tekrar değişti) ve başka parça da başlamadıysa sustur.
+                if self.gapless_pending.take().is_some()
+                    && let Some(player) = self.player.as_mut()
+                    && self.now_playing.as_ref().map(|track| &track.path)
+                        != player.current_path().map(Path::to_path_buf).as_ref()
+                {
+                    player.stop();
+                }
+            }
         }
 
         // Boşta kalan ses cihazını kapat; açık akış hiçbir şey çalmasa da ses
@@ -971,6 +1007,179 @@ impl App {
         if let Some(player) = self.player.as_mut() {
             player.release_idle_device(Instant::now());
         }
+        self.publish_mpris();
+    }
+
+    /// Go gibi D-Bus ScreenSaver engellemesi; hizmet yoksa `systemd-inhibit`.
+    fn set_screen_inhibit(&mut self, on: bool) {
+        if let Some(mpris) = self.mpris.as_ref()
+            && !self.dbus_inhibit_failed
+        {
+            mpris.set_inhibit(on);
+            return;
+        }
+        if on {
+            if let Err(err) = self.inhibitor.inhibit() {
+                self.notify(format!("screen inhibit: {err}"));
+            }
+        } else {
+            self.inhibitor.uninhibit();
+        }
+    }
+
+    /// Medya tuşlarından gelen istekleri uygular.
+    fn poll_mpris(&mut self) {
+        let Some(mpris) = self.mpris.as_ref() else {
+            return;
+        };
+        for event in mpris.drain() {
+            match event {
+                crate::mpris::BusEvent::Command(command) => self.apply_media_command(command),
+                crate::mpris::BusEvent::Unavailable(_) => {
+                    // Oturum veri yolu yok (ör. TTY): sessizce kapat.
+                    self.mpris = None;
+                    if self.state() == State::Playing {
+                        self.set_screen_inhibit(true);
+                    }
+                    return;
+                }
+                crate::mpris::BusEvent::InhibitFailed(_) => {
+                    self.dbus_inhibit_failed = true;
+                    if self.state() == State::Playing {
+                        self.set_screen_inhibit(true);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn apply_media_command(&mut self, command: crate::mpris::Command) {
+        use crate::mpris::Command;
+        match command {
+            Command::PlayPause | Command::Play | Command::Pause => {
+                let state = self.state();
+                let wanted = match command {
+                    Command::Play => state != State::Playing,
+                    Command::Pause => state == State::Playing,
+                    _ => true,
+                };
+                if !wanted {
+                    return;
+                }
+                if state == State::Stopped || self.now_playing.is_none() {
+                    if command != Command::Pause {
+                        self.play_selected();
+                    }
+                } else {
+                    self.toggle_pause();
+                }
+            }
+            Command::Stop => {
+                if let Some(player) = self.player.as_mut() {
+                    player.stop();
+                }
+            }
+            Command::Next => self.play_next(),
+            Command::Previous => self.play_prev(),
+            Command::SeekBy(offset) => {
+                let seconds = offset.unsigned_abs().div_ceil(1_000_000);
+                self.seek(seconds, offset < 0);
+            }
+            Command::SetPosition(position) => {
+                self.seek_to(Duration::from_micros(position.max(0) as u64));
+            }
+            Command::Volume(volume) => self.player_set_volume(volume as f32),
+            Command::Quit => self.shutdown(),
+        }
+    }
+
+    /// Masaüstüne görünen durumu yayımlar; değişmeyen özellik mesaj üretmez.
+    fn publish_mpris(&mut self) {
+        if self.mpris.is_none() {
+            return;
+        }
+        let status = match self.state() {
+            State::Playing => crate::mpris::Status::Playing,
+            State::Paused => crate::mpris::Status::Paused,
+            State::Stopped => crate::mpris::Status::Stopped,
+        };
+        let (_, position, total) = self.progress();
+        let mut snapshot = crate::mpris::Snapshot {
+            status,
+            volume: f64::from(self.volume),
+            ..Default::default()
+        };
+        if let Some(track) = self.now_playing.as_ref()
+            && status != crate::mpris::Status::Stopped
+        {
+            snapshot.track_id = self.track_serial;
+            snapshot.path = track.path.to_string_lossy().into_owned();
+            snapshot.title = if self.now_meta.title.is_empty() {
+                track.name.clone()
+            } else {
+                self.now_meta.title.clone()
+            };
+            snapshot.artist = self.now_meta.artist.clone();
+            snapshot.album = self.now_meta.album.clone();
+            snapshot.length = (!total.is_zero()).then_some(total);
+            snapshot.position = position;
+        }
+        if let Some(mpris) = self.mpris.as_mut() {
+            mpris.publish(snapshot);
+        }
+    }
+
+    /// Bitişe [`pmusic_audio::PRELOAD_LEAD`] kala sıradaki parçayı aynı akışa
+    /// ekler. Çalarken tik zaten saniyede bir çalışır; ek uyanma gerekmez.
+    fn preload_next(&mut self) {
+        if !self.prefs.gapless || self.state() != State::Playing {
+            return;
+        }
+        let (_, elapsed, total) = self.progress();
+        if total.is_zero() || total.saturating_sub(elapsed) > pmusic_audio::PRELOAD_LEAD {
+            return;
+        }
+        if self
+            .player
+            .as_ref()
+            .is_none_or(|player| player.preloaded().is_some())
+        {
+            return;
+        }
+        let Some(next) = self.peek_next() else {
+            return;
+        };
+        if self.preload_failed.as_ref() == Some(&next) {
+            return;
+        }
+        if let Some(player) = self.player.as_mut()
+            && player.preload(&next).is_err()
+        {
+            // Bozuk dosya: normal geçiş hata iletisini gösterecek.
+            self.preload_failed = Some(next);
+        }
+    }
+
+    /// `on_track_finished`'in seçeceği parça; durumu değiştirmez.
+    pub fn peek_next(&self) -> Option<PathBuf> {
+        let current = self.now_playing.as_ref()?;
+        if self.loop_enabled {
+            return Some(current.path.clone());
+        }
+        if let Some(track) = self.queue.first() {
+            return Some(track.path.clone());
+        }
+        let (mut fi, mut ti) = (self.now_folder, self.now_track + 1);
+        if let Some(folder) = self.folders.get(fi)
+            && ti >= folder.tracks.len()
+        {
+            fi += 1;
+            ti = 0;
+        }
+        self.folders
+            .get(fi)
+            .and_then(|folder| folder.tracks.get(ti))
+            .map(|track| track.path.clone())
     }
 
     /// Parça kendiliğinden bitti: tekrar, kuyruk ya da sıradaki parça.
@@ -2010,6 +2219,8 @@ impl App {
 
     pub fn shutdown(&mut self) {
         self.inhibitor.uninhibit();
+        // Düşerken engelleme kalkar ve MPRIS adı bırakılır.
+        self.mpris = None;
         self.watcher = None;
         if let Some(stats) = self.listening.as_mut() {
             stats.finish(false, Local::now());
@@ -2789,6 +3000,66 @@ mod tests {
         assert_eq!(summary.plays, 3, "üç parça başladı");
         assert_eq!(summary.skips, 1);
         assert_eq!(summary.completions, 1);
+    }
+
+    #[test]
+    fn media_keys_drive_playback() {
+        use crate::mpris::Command;
+        let (_dir, mut app) = app();
+        app.focus_tracks();
+        app.apply_media_command(Command::Pause);
+        assert!(
+            app.now_playing.is_none(),
+            "durmuşken Pause bir şey başlatmaz"
+        );
+        app.apply_media_command(Command::PlayPause);
+        let first = app.now_playing.clone().expect("seçili parça başlar");
+        app.apply_media_command(Command::Next);
+        let second = app.now_playing.clone().unwrap();
+        assert_ne!(first.path, second.path);
+        app.apply_media_command(Command::Previous);
+        assert_eq!(app.now_playing.as_ref().unwrap().path, first.path);
+        app.apply_media_command(Command::Volume(0.3));
+        assert_eq!(app.volume_percent(), 30);
+        app.apply_media_command(Command::Quit);
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn peek_next_matches_what_finishing_would_play() {
+        let (_dir, mut app) = app();
+        assert_eq!(app.peek_next(), None, "çalan yokken sıradaki yok");
+        app.focus_tracks();
+        app.play_selected();
+        let expected = app.peek_next().expect("sıradaki parça");
+        app.on_track_finished();
+        assert_eq!(
+            app.now_playing.as_ref().map(|track| &track.path),
+            Some(&expected)
+        );
+
+        // Kuyruk sıralı geçişten önce gelir.
+        let queued = app.folders[1].tracks[0].clone();
+        app.queue.push(queued.clone());
+        assert_eq!(app.peek_next(), Some(queued.path.clone()));
+        app.on_track_finished();
+        assert_eq!(app.now_playing.as_ref().unwrap().path, queued.path);
+
+        // Tekrar açıkken aynı parça.
+        app.toggle_loop();
+        assert_eq!(app.peek_next(), Some(queued.path));
+    }
+
+    #[test]
+    fn gapless_advance_reuses_running_stream() {
+        let (_dir, mut app) = app();
+        app.focus_tracks();
+        app.play_selected();
+        let next = app.peek_next().unwrap();
+        app.gapless_pending = Some(next.clone());
+        app.on_track_finished();
+        assert!(app.gapless_pending.is_none(), "geçiş tüketildi");
+        assert_eq!(app.now_playing.as_ref().unwrap().path, next);
     }
 
     #[test]

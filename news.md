@@ -1,5 +1,23 @@
 # Değişiklik günlüğü
 
+## 2026-12-03 — Medya tuşları, boşluksuz geçiş, yeni biçimler (Faz 5)
+
+- **Medya tuşları (MPRIS):** Klavyenin oynat/duraklat/ileri/geri tuşları,
+  `playerctl` ve Waybar/GNOME/KDE medya eklentileri pmusic'i görür ve
+  yönetir; çalan parçanın adı, sanatçısı ve süresi panelde görünür.
+- **Boşluksuz geçiş:** Albümler parçalar arasında sessizlik olmadan çalar.
+  Sıradaki parça bitişe 4 sn kala hazırlanır; kuyruk ya da tekrar sonradan
+  değişirse yine doğru parçaya geçilir. Kapatmak için `ui.json` →
+  `"gapless": false`.
+- **ReplayGain:** Etiketli dosyalarda ses düzeyi eşitlenir (varsayılan parça
+  kazancı; `"replay_gain": "album"` ya da `"off"`). Etiketsiz dosyanın sesi
+  değişmez; kırpılma tepe değeriyle önlenir.
+- **OGG/Vorbis ve AAC/M4A:** Artık taranır, künyesi okunur ve çalınır. Opus
+  desteklenmez (çözücü yok).
+- **Ekran koruyucu:** Çalarken ekran Go sürümündeki gibi doğrudan D-Bus
+  üzerinden açık tutulur; ayrı `systemd-inhibit` süreci açılmaz.
+- Boşta uyanma yine 0; çalarken MPRIS ek uyanma getirmiyor.
+
 ## 2026-12-03 — Go paritesi (Faz 3)
 
 - **Mağaza arka planda:** Kurulu eklenti/tema Go'daki gibi ağa çıkmadan açılıp

@@ -54,6 +54,10 @@ pub struct UiPrefs {
     pub audio_buffer_ms: u32,
     /// Cihazı parçanın örnekleme hızıyla aç (destekleniyorsa).
     pub match_sample_rate: bool,
+    /// ReplayGain: "track" (varsayılan), "album" ya da "off".
+    pub replay_gain: String,
+    /// Sıradaki parçayı önceden yükleyip boşluksuz geç.
+    pub gapless: bool,
 }
 
 impl Default for UiPrefs {
@@ -66,6 +70,8 @@ impl Default for UiPrefs {
             keys: BTreeMap::new(),
             audio_buffer_ms: audio.buffer_ms,
             match_sample_rate: audio.match_sample_rate,
+            replay_gain: audio.replay_gain.as_str().into(),
+            gapless: true,
         }
     }
 }
@@ -76,6 +82,8 @@ impl UiPrefs {
         pmusic_audio::AudioOptions {
             buffer_ms: self.audio_buffer_ms,
             match_sample_rate: self.match_sample_rate,
+            // Tanınmayan değer varsayılana düşer.
+            replay_gain: pmusic_audio::GainMode::parse(&self.replay_gain).unwrap_or_default(),
         }
     }
 }

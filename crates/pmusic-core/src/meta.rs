@@ -26,6 +26,70 @@ pub struct TrackInfo {
     pub channels: Option<u8>,
 }
 
+/// ReplayGain etiketleri (dB ve doğrusal tepe değeri).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ReplayGain {
+    pub track_gain: Option<f32>,
+    pub track_peak: Option<f32>,
+    pub album_gain: Option<f32>,
+    pub album_peak: Option<f32>,
+}
+
+impl ReplayGain {
+    /// Uygulanacak doğrusal çarpan. `album` istenip albüm değeri yoksa parça
+    /// değerine, parça istenip yoksa albüm değerine düşülür. Tepe değeri
+    /// bilinen dosyada çarpan kırpılmayı önleyecek kadar sınırlanır. Etiket
+    /// yoksa `None` (ses değişmez).
+    pub fn factor(&self, album: bool) -> Option<f32> {
+        let track = self.track_gain.map(|gain| (gain, self.track_peak));
+        let album_pair = self.album_gain.map(|gain| (gain, self.album_peak));
+        let (gain, peak) = if album {
+            album_pair.or(track)
+        } else {
+            track.or(album_pair)
+        }?;
+        let mut factor = 10f32.powf(gain / 20.0);
+        if let Some(peak) = peak.filter(|peak| *peak > 0.0) {
+            factor = factor.min(1.0 / peak);
+        }
+        factor.is_finite().then_some(factor)
+    }
+}
+
+/// ReplayGain etiketlerini okur; dosya ya da etiket yoksa hepsi `None`.
+pub fn replay_gain(path: impl AsRef<Path>) -> ReplayGain {
+    use lofty::tag::ItemKey;
+    let Ok(tagged) = lofty::read_from_path(path.as_ref()) else {
+        return ReplayGain::default();
+    };
+    let mut gain = ReplayGain::default();
+    for tag in tagged.tags() {
+        let value = |key: ItemKey| tag.get_string(key).and_then(parse_gain_value);
+        gain.track_gain = gain
+            .track_gain
+            .or_else(|| value(ItemKey::ReplayGainTrackGain));
+        gain.track_peak = gain
+            .track_peak
+            .or_else(|| value(ItemKey::ReplayGainTrackPeak));
+        gain.album_gain = gain
+            .album_gain
+            .or_else(|| value(ItemKey::ReplayGainAlbumGain));
+        gain.album_peak = gain
+            .album_peak
+            .or_else(|| value(ItemKey::ReplayGainAlbumPeak));
+    }
+    gain
+}
+
+/// "-6.50 dB", "+3 dB", "0.988" biçimlerini okur.
+fn parse_gain_value(text: &str) -> Option<f32> {
+    let number = text
+        .trim()
+        .trim_end_matches(|c: char| c.is_alphabetic())
+        .trim();
+    number.parse::<f32>().ok().filter(|value| value.is_finite())
+}
+
 /// Etiketleri okur; herhangi bir hata ya da eksik alan boş dizeye düşer.
 pub fn read(path: impl AsRef<Path>) -> Meta {
     try_read(path).unwrap_or_default()
@@ -161,5 +225,37 @@ mod tests {
         assert_eq!(info.meta.artist, "Miles Davis");
         assert!(info.duration.is_some());
         assert!(probe(dir.path().join("yok.mp3")).is_none());
+    }
+
+    #[test]
+    fn replay_gain_factor_prefers_mode_and_respects_peak() {
+        let gain = ReplayGain {
+            track_gain: Some(-6.0),
+            track_peak: Some(0.5),
+            album_gain: Some(6.0),
+            album_peak: Some(0.9),
+        };
+        let track = gain.factor(false).unwrap();
+        assert!((track - 0.501).abs() < 0.01, "{track}");
+        // +6 dB ≈ ×2, ama tepe 0.9 → en çok ×1.11.
+        let album = gain.factor(true).unwrap();
+        assert!((album - 1.0 / 0.9).abs() < 1e-4, "{album}");
+        let only_album = ReplayGain {
+            album_gain: Some(-3.0),
+            ..ReplayGain::default()
+        };
+        assert!(
+            only_album.factor(false).is_some(),
+            "parça yoksa albüme düşer"
+        );
+        assert_eq!(ReplayGain::default().factor(false), None);
+    }
+
+    #[test]
+    fn parses_gain_strings() {
+        assert_eq!(parse_gain_value("-6.50 dB"), Some(-6.5));
+        assert_eq!(parse_gain_value("+3.00 dB"), Some(3.0));
+        assert_eq!(parse_gain_value("0.988"), Some(0.988));
+        assert_eq!(parse_gain_value("loud"), None);
     }
 }

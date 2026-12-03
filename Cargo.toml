@@ -61,3 +61,10 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.lofty]
 opt-level = "s"
+
+# D-Bus (MPRIS) yalnız tuşa basınca ve parça değişince çalışır.
+[profile.release.package.zbus]
+opt-level = "s"
+
+[profile.release.package.zruntime]
+opt-level = "s"

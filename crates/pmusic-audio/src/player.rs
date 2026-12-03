@@ -158,13 +158,75 @@ pub struct AudioOptions {
     /// Cihazı parçanın örnekleme hızıyla aç (cihaz destekliyorsa); böylece
     /// süreç içinde yeniden örnekleme yapılmaz.
     pub match_sample_rate: bool,
+    /// ReplayGain etiketlerine göre ses düzeyi eşitleme.
+    pub replay_gain: GainMode,
 }
+
+/// ReplayGain kipi. Etiketi olmayan dosyanın sesi hiçbir kipte değişmez.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GainMode {
+    Off,
+    /// Parça kazancı; yoksa albüm kazancı.
+    #[default]
+    Track,
+    /// Albüm kazancı; yoksa parça kazancı.
+    Album,
+}
+
+impl GainMode {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" => Some(GainMode::Off),
+            "track" => Some(GainMode::Track),
+            "album" => Some(GainMode::Album),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GainMode::Off => "off",
+            GainMode::Track => "track",
+            GainMode::Album => "album",
+        }
+    }
+
+    /// Dosya için uygulanacak doğrusal çarpan (1.0 = değişmez).
+    pub fn factor_for(self, path: &Path) -> f32 {
+        let album = match self {
+            GainMode::Off => return 1.0,
+            GainMode::Track => false,
+            GainMode::Album => true,
+        };
+        pmusic_core::meta::replay_gain(path)
+            .factor(album)
+            .unwrap_or(1.0)
+    }
+}
+
+/// ReplayGain çarpanı uygulanmış çözücü.
+type GainSource = rodio::source::Amplify<Decoder<std::io::BufReader<File>>>;
+
+/// Parça sonu yoklamasının sonucu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrackEnd {
+    /// Çalan parça sürüyor.
+    None,
+    /// Parça bitti ve sırada bir şey yok; akış kapandı.
+    Finished,
+    /// Parça bitti, önceden yüklenen parça boşluksuz başladı.
+    Advanced(PathBuf),
+}
+
+/// Sıradaki parça, bitişe bu kadar kala önceden yüklenir.
+pub const PRELOAD_LEAD: Duration = Duration::from_secs(4);
 
 impl Default for AudioOptions {
     fn default() -> Self {
         Self {
             buffer_ms: 100,
             match_sample_rate: true,
+            replay_gain: GainMode::Track,
         }
     }
 }
@@ -206,6 +268,8 @@ pub struct Player {
     idle_since: Option<Instant>,
     /// Duraklatılmış parçanın cihaz kapatılırken saklanan konumu.
     suspended_at: Option<Duration>,
+    /// Aynı akışa eklenmiş sıradaki parça (gapless).
+    next: Option<(PathBuf, Duration)>,
 }
 
 impl Player {
@@ -229,6 +293,7 @@ impl Player {
             closed: false,
             idle_since: None,
             suspended_at: None,
+            next: None,
         })
     }
 
@@ -276,12 +341,15 @@ impl Player {
         Ok(self.device.as_ref().expect("cihaz az önce açıldı"))
     }
 
-    /// Dosyayı çözüp yeni bir akışa bağlar; `start_at` verilirse oraya sarar.
-    fn open_stream(
-        &mut self,
-        path: &Path,
-        start_at: Option<Duration>,
-    ) -> Result<(rodio::Player, Duration), AudioError> {
+    /// Dosyayı açar, çözücüyü ve ReplayGain çarpanını hazırlar.
+    fn decode(&self, path: &Path) -> Result<(GainSource, Duration, u32), AudioError> {
+        let ext = path
+            .extension()
+            .map(|ext| format!(".{}", ext.to_string_lossy().to_lowercase()))
+            .unwrap_or_default();
+        if !SUPPORTED_EXTS.contains(&ext.as_str()) {
+            return Err(AudioError::UnsupportedFormat(ext));
+        }
         let file = File::open(path).map_err(|source| AudioError::Open {
             path: path.to_path_buf(),
             source,
@@ -292,9 +360,21 @@ impl Player {
         })?;
         let total = decoder.total_duration().unwrap_or_default();
         let rate = decoder.sample_rate().get();
+        let factor = self.options.replay_gain.factor_for(path);
+        Ok((decoder.amplify(factor), total, rate))
+    }
+
+    /// Dosyayı çözüp yeni bir akışa bağlar; `start_at` verilirse oraya sarar.
+    fn open_stream(
+        &mut self,
+        path: &Path,
+        start_at: Option<Duration>,
+    ) -> Result<(rodio::Player, Duration), AudioError> {
+        let (decoder, total, rate) = self.decode(path)?;
 
         // Önceki akışı bırak: `rodio::Player` düşünce kaynak da kesilir.
         self.sink = None;
+        self.next = None;
 
         let volume = self.volume;
         let sink = rodio::Player::connect_new(self.ensure_device(Some(rate))?.mixer());
@@ -318,14 +398,6 @@ impl Player {
         }
 
         let path = path.as_ref().to_path_buf();
-        let ext = path
-            .extension()
-            .map(|ext| format!(".{}", ext.to_string_lossy().to_lowercase()))
-            .unwrap_or_default();
-        if !SUPPORTED_EXTS.contains(&ext.as_str()) {
-            return Err(AudioError::UnsupportedFormat(ext));
-        }
-
         let (sink, total) = self.open_stream(&path, None)?;
         self.sink = Some(sink);
         self.state = State::Playing;
@@ -337,8 +409,37 @@ impl Player {
         Ok(())
     }
 
+    /// Sıradaki parçayı çalan akışın arkasına ekler; çalan parça bitince
+    /// arada sessizlik olmadan başlar ve [`Player::poll_end`]
+    /// [`TrackEnd::Advanced`] döner. Çalan parça yoksa ya da zaten bir parça
+    /// yüklüyse hiçbir şey yapmaz.
+    ///
+    /// Örnekleme hızı farklıysa karıştırıcı yeniden örnekler; cihaz yeniden
+    /// açılmaz (açılırsa boşluk olurdu).
+    pub fn preload(&mut self, path: impl AsRef<Path>) -> Result<(), AudioError> {
+        if self.closed {
+            return Err(AudioError::Closed);
+        }
+        if self.next.is_some() || self.suspended_at.is_some() || self.sink.is_none() {
+            return Ok(());
+        }
+        let path = path.as_ref().to_path_buf();
+        let (decoder, total, _) = self.decode(&path)?;
+        if let Some(sink) = self.sink.as_ref() {
+            sink.append(decoder);
+            self.next = Some((path, total));
+        }
+        Ok(())
+    }
+
+    /// Önceden yüklenmiş sıradaki parça.
+    pub fn preloaded(&self) -> Option<&Path> {
+        self.next.as_ref().map(|(path, _)| path.as_path())
+    }
+
     /// Oynatmayı durdurur ve akışı kapatır.
     pub fn stop(&mut self) {
+        self.next = None;
         self.sink = None;
         self.state = State::Stopped;
         self.total = Duration::ZERO;
@@ -433,6 +534,8 @@ impl Player {
         {
             self.suspended_at = Some(sink.get_pos().min(self.total));
         }
+        // Yüklenen sıradaki parça akışla birlikte gider; gerekirse yeniden yüklenir.
+        self.next = None;
         self.sink = None;
         self.device = None;
         self.idle_since = None;
@@ -515,20 +618,34 @@ impl Player {
         (ratio, elapsed, self.total)
     }
 
-    /// Parça kendiliğinden bittiyse bir kez `true` döner.
-    ///
-    /// Sıradaki parçaya geçişi tetiklemek için çağrılmalı. Cihaz burada
-    /// kapatılmaz: sıradaki parça aynı akışla boşluksuz başlar; kimse
-    /// başlatmazsa boşta süresi dolunca kapanır.
+    /// Parça kendiliğinden bittiyse bir kez `true` döner; önceden yüklenmiş
+    /// parçaya geçiş de bitiş sayılır (ayrımı için [`Player::poll_end`]).
     pub fn poll_finished(&mut self) -> bool {
+        self.poll_end() != TrackEnd::None
+    }
+
+    /// Parça sonu: sürüyor, bitti ya da yüklenen parçaya boşluksuz geçildi.
+    ///
+    /// Cihaz burada kapatılmaz: sıradaki parça aynı akışla başlar; kimse
+    /// başlatmazsa boşta süresi dolunca kapanır.
+    pub fn poll_end(&mut self) -> TrackEnd {
         if self.finished {
-            return false;
+            return TrackEnd::None;
         }
         let Some(sink) = self.sink.as_ref() else {
-            return false;
+            return TrackEnd::None;
         };
-        if self.state != State::Playing || !sink.empty() {
-            return false;
+        if self.state != State::Playing {
+            return TrackEnd::None;
+        }
+        if self.next.is_some() && sink.len() == 1 {
+            let (path, total) = self.next.take().expect("az önce bakıldı");
+            self.path = Some(path.clone());
+            self.total = total;
+            return TrackEnd::Advanced(path);
+        }
+        if !sink.empty() {
+            return TrackEnd::None;
         }
 
         self.sink = None;
@@ -536,8 +653,9 @@ impl Player {
         self.total = Duration::ZERO;
         self.path = None;
         self.finished = true;
+        self.next = None;
         self.mark_idle();
-        true
+        TrackEnd::Finished
     }
 }
 
@@ -764,5 +882,102 @@ mod tests {
         }
         assert_eq!(player.state(), State::Stopped);
         assert!(!player.poll_finished(), "yalnız bir kez dönmeli");
+    }
+
+    #[test]
+    #[ignore = "ses cihazı gerektirir"]
+    fn preloaded_track_starts_without_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("bir.wav");
+        let second = dir.path().join("iki.wav");
+        write_silent_wav(&first, 1);
+        write_silent_wav(&second, 2);
+
+        let mut player = Player::new().unwrap();
+        player.play(&first).unwrap();
+        player.preload(&second).unwrap();
+        assert_eq!(player.preloaded(), Some(second.as_path()));
+        player.preload(&first).unwrap();
+        assert_eq!(
+            player.preloaded(),
+            Some(second.as_path()),
+            "tek parça yüklenir"
+        );
+        player.seek_to(Duration::from_millis(900));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut end = TrackEnd::None;
+        while Instant::now() < deadline {
+            end = player.poll_end();
+            if end != TrackEnd::None {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(end, TrackEnd::Advanced(second.clone()));
+        assert_eq!(player.state(), State::Playing);
+        assert_eq!(player.current_path(), Some(second.as_path()));
+        assert!(player.preloaded().is_none());
+        let (_, elapsed, total) = player.progress();
+        assert!(total >= Duration::from_secs(2));
+        assert!(
+            elapsed < Duration::from_millis(600),
+            "konum sıfırdan: {elapsed:?}"
+        );
+
+        // İkinci parça bitince sırada bir şey yok.
+        player.seek_to(Duration::from_millis(1900));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && player.poll_end() == TrackEnd::None {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(player.state(), State::Stopped);
+    }
+
+    #[test]
+    #[ignore = "ses cihazı gerektirir"]
+    fn stop_and_new_play_drop_the_preloaded_track() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("bir.wav");
+        write_silent_wav(&first, 2);
+        let mut player = Player::new().unwrap();
+        player.preload(&first).unwrap();
+        assert!(player.preloaded().is_none(), "çalan yokken yüklenmez");
+        player.play(&first).unwrap();
+        player.preload(&first).unwrap();
+        player.play(&first).unwrap();
+        assert!(player.preloaded().is_none());
+        player.preload(&first).unwrap();
+        player.stop();
+        assert!(player.preloaded().is_none());
+    }
+
+    #[test]
+    fn replay_gain_modes() {
+        assert_eq!(GainMode::parse("ALBUM"), Some(GainMode::Album));
+        assert_eq!(GainMode::parse("off"), Some(GainMode::Off));
+        assert_eq!(GainMode::parse("loud"), None);
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let mut names = vec!["rg.mp3", "rg.flac"];
+        if cfg!(feature = "formats") {
+            names.push("rg.ogg");
+        }
+        for name in names {
+            let path = fixtures.join(name);
+            let track = GainMode::Track.factor_for(&path);
+            assert!(
+                (track - 10f32.powf(-6.5 / 20.0)).abs() < 1e-3,
+                "{name}: {track}"
+            );
+            // +3 dB ister ama tepe 0.9: kırpılmasın diye 1/0.9.
+            let album = GainMode::Album.factor_for(&path);
+            assert!((album - 1.0 / 0.9).abs() < 1e-3, "{name}: {album}");
+            assert_eq!(GainMode::Off.factor_for(&path), 1.0);
+        }
+        assert_eq!(
+            GainMode::Track.factor_for(&fixtures.join("tone.m4a")),
+            1.0,
+            "etiketsiz"
+        );
     }
 }

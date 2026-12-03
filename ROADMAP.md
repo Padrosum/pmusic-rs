@@ -226,13 +226,22 @@ Faz 1'deki olay döngüsü bu maddelerin çoğunu doğal olarak çözer.
 Yalnız yerel dinleme deneyimini doğrudan iyileştirenler ve performans
 bütçesini bozmayanlar alınır.
 
-- [ ] OGG/Vorbis, Opus ve AAC (rodio/Symphonia özellikleri; yeni bağımlılık
-      yok, ayrı feature bayrağı).
-- [ ] MPRIS (D-Bus): masaüstü medya tuşları. `mpris` feature'ı arkasında,
-      varsayılanda açık; sunucu derlemelerinde kapalı.
-- [ ] Boşluksuz (gapless) çalma ve ReplayGain.
-- [ ] Idle engelleme için D-Bus ScreenSaver API'si (`systemd-inhibit` alt
-      süreci yerine).
+- [x] OGG/Vorbis, Opus ve AAC (rodio/Symphonia özellikleri; yeni bağımlılık
+      yok, ayrı feature bayrağı). *(2026-12-03) OGG/Vorbis ve AAC/M4A
+      `formats` arkasında. Opus yapılamadı: Symphonia 0.5'te çözücü yok;
+      açık hatayla reddediliyor (`pmusic-audio/tests/formats.rs`).*
+- [x] MPRIS (D-Bus): masaüstü medya tuşları. `mpris` feature'ı arkasında,
+      varsayılanda açık; sunucu derlemelerinde kapalı. *(2026-12-03) zbus 6;
+      tek `pmusic-dbus` iş parçacığı, konum istekte hesaplanır. Boşta 0
+      uyanma, çalarken ek uyanma yok (ölçüldü). Oturum veri yolunda uçtan uca
+      test; gerçek ikili `playerctl` ile denendi.*
+- [x] Boşluksuz (gapless) çalma ve ReplayGain. *(2026-12-03) Sıradaki parça
+      bitişe 4 sn kala aynı akışa eklenir; kuyruk/tekrar sonradan değişirse
+      doğru parçaya geçilir. ReplayGain parça/albüm/kapalı, tepe sınırlı;
+      `ui.json` → `replay_gain`, `gapless`.*
+- [x] Idle engelleme için D-Bus ScreenSaver API'si (`systemd-inhibit` alt
+      süreci yerine). *(2026-12-03) MPRIS ile aynı bağlantı; hizmet yoksa
+      `systemd-inhibit` yedeği.*
 
 ## Kapsam dışı
 

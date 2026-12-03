@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["lua", "online", "cover", "watch", "games", "formats"]
+default = ["lua", "online", "cover", "watch", "games", "formats", "mpris"]
 # Lua eklentileri, temaları ve tuş fonksiyonları.
 lua = ["pmusic-lua/lua"]
 # Ağ ve çevrim içi işler: yt-dlp arama/indirme, mağaza eşitlemesi, iTunes kapak.
@@ -18,6 +18,8 @@ watch = ["dep:notify"]
 games = []
 # OGG/Vorbis ve AAC/M4A çalma.
 formats = ["pmusic-audio/formats"]
+# MPRIS (masaüstü medya tuşları) ve D-Bus ScreenSaver ile boşta engelleme.
+mpris = ["dep:zbus", "dep:zruntime"]
 
 [dependencies]
 anyhow.workspace = true
@@ -26,6 +28,8 @@ crossterm.workspace = true
 dirs.workspace = true
 libc = "0.2"
 notify = { workspace = true, optional = true }
+zbus = { workspace = true, optional = true, default-features = false, features = ["default-rt", "service"] }
+zruntime = { version = "0.2", optional = true, default-features = false, features = ["unblock"] }
 pmusic-audio = { path = "../pmusic-audio", default-features = false }
 pmusic-catalog = { path = "../pmusic-catalog", default-features = false }
 pmusic-cover = { path = "../pmusic-cover", default-features = false, optional = true }

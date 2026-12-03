@@ -20,7 +20,9 @@ GenLang mağazası ve kapak araması isteğe bağlıdır.
 
 - Uyarlanabilir TUI: solda klasörler ve katalog listeleri, sağda parçalar;
   geniş terminalde albüm/kapak paneli, listede sanatçı ve süre kolonları
-- MP3, FLAC ve WAV oynatma; duraklatma, sarma, ses, tekrar ve otomatik geçiş
+- MP3, FLAC, WAV, OGG/Vorbis ve AAC/M4A oynatma; duraklatma, sarma, ses,
+  tekrar; parçalar arası boşluksuz (gapless) geçiş ve ReplayGain
+- MPRIS: masaüstü medya tuşları, `playerctl` ve panel eklentileri
 - Kalıcı kuyruk ve dinleme istatistikleri
 - Yerel arama; isteğe bağlı GenLang playlist/tür overlay'i
 - `yt-dlp` ile isteğe bağlı YouTube arama ve indirme; indirmede güvenli alt klasör
@@ -67,9 +69,12 @@ cargo build --release --locked -p pmusic-cli --no-default-features --features lu
 | `cover` | Albüm panelinde ve `c` görünümünde kapak çizimi (chafa) |
 | `watch` | Müzik dizinini izleyip değişince yeniden tarama |
 | `games` | Blackjack |
+| `formats` | OGG/Vorbis ve AAC/M4A çözücüleri |
+| `mpris` | MPRIS medya kontrolleri ve D-Bus ekran koruyucu engelleme |
 
 Kapalı bir özelliğin tuşu ya da komutu "bu derlemede yok" bildirimi verir.
-Boyut (x86_64, stripped): varsayılan 5,72 MB, özelliksiz 3,38 MB. Crate
+Boyut (x86_64, stripped, 2026-12-03): varsayılan 7,97 MB (`formats` +0,98 MB,
+`mpris` +1,05 MB), özelliksiz 3,61 MB. Crate
 bazında döküm için `tools/size_report.py [--no-default-features]`.
 
 ### Arch Linux PKGBUILD
@@ -163,9 +168,14 @@ iTunes araması yalnız `c` ile açılan kapak görünümünde yapılır.
 { "theme": "kontrast", "keys": { "next": "n,ctrl+n", "queue": "U" } }
 ```
 
-Ses ayarları da aynı dosyadadır: `audio_buffer_ms` (cihaz tamponu, 20–1000,
-varsayılan 100; takılma olursa büyüt) ve `match_sample_rate` (cihazı parçanın
-örnekleme hızıyla aç, varsayılan `true`).
+Ses ayarları da aynı dosyadadır:
+
+| Anahtar | Varsayılan | Anlamı |
+|---|---|---|
+| `audio_buffer_ms` | `100` | Cihaz tamponu (20–1000 ms); takılma olursa büyüt |
+| `match_sample_rate` | `true` | Cihazı parçanın örnekleme hızıyla aç |
+| `replay_gain` | `"track"` | `track`, `album` ya da `off`; etiketsiz dosyada ses değişmez, tepe değeri kırpılmayı önler |
+| `gapless` | `true` | Sıradaki parçayı bitişe 4 sn kala yükle, arada sessizlik bırakma |
 
 Eylem adları `?` yardım ekranında görünür. Bozuk bir `ui.json` ezilmez;
 varsayılanlarla açılır ve uyarı gösterilir.
@@ -187,6 +197,18 @@ Komut satırında `Tab` tamamlama, `↑` / `↓` kalıcı geçmiş içindir.
 :view library|queue|stats :theme <ad>  :ascii on|off
 :album on|off
 ```
+
+## Masaüstü entegrasyonu
+
+pmusic oturum veri yolunda `org.mpris.MediaPlayer2.pmusic.instance<pid>`
+adıyla görünür: klavyenin medya tuşları, `playerctl play-pause|next|previous`,
+Waybar/GNOME/KDE medya eklentileri çalan parçayı gösterir ve yönetir. Çalarken
+ekran koruyucu Go sürümündeki gibi `org.freedesktop.ScreenSaver` üzerinden
+engellenir; bu hizmet yoksa `systemd-inhibit`'e düşülür. Oturum veri yolu
+yoksa (TTY, SSH) MPRIS sessizce kapanır. Kapatmak için `PMUSIC_NO_MPRIS=1`.
+
+Opus dosyaları desteklenmez (Symphonia 0.5'te Opus çözücü yok); taranmaz,
+açılmaya çalışılırsa açık bir hata verilir.
 
 ## İsteğe bağlı araçlar
 
