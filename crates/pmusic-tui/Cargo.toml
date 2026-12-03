@@ -9,6 +9,7 @@ anyhow.workspace = true
 chrono.workspace = true
 crossterm.workspace = true
 dirs.workspace = true
+libc = "0.2"
 notify.workspace = true
 pmusic-audio = { path = "../pmusic-audio" }
 pmusic-catalog = { path = "../pmusic-catalog" }

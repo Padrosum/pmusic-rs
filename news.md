@@ -1,5 +1,23 @@
 # Değişiklik günlüğü
 
+## 2026-12-03 — Bellek ve künye önbelleği (Faz 1.2)
+
+- **Bellek:** Taranan klasör ağacı her klasörde alt ağacıyla birlikte
+  kopyalanıyordu; iç içe arşivlerde parçalar defalarca saklanıyordu. Ağaç
+  artık kopyalanmadan düz listeye taşınır, parça uzantısı ayrı ayrılmaz.
+  50k parçada ilk karede RSS 28,6 → 16,6 MiB, ilk kare 32,6 → 28 ms.
+- **Künye disk önbelleği:** Etiket ve süre bilgisi klasör başına
+  `~/.cache/pmusic/meta/` altında saklanır; dosyanın değiştirilme zamanı ya da
+  boyutu değişince yeniden okunur. Sentetik 4k parçada künye 24 → 7 ms;
+  gerçek etiketli MP3/FLAC arşivlerde kazanç daha büyüktür. Silinen
+  klasörlerin önbelleği açılışta temizlenir. `PMUSIC_NO_META_CACHE=1`
+  önbelleği kapatır.
+- **Arka plan işi:** Künye okuma her istekte yeni iş parçacığı açmak yerine
+  çekirdek sayısının yarısı kadar (1–4) kalıcı işçide yapılır. İşçiler ve
+  kapak hazırlığı `nice 10` ile çalışır.
+- **Kapak önbelleği:** LRU; en çok 8 kayıt ve 1 MiB.
+- `pmusic bench` önbellekten künye süresini de yazar (`meta_cached_ms`).
+
 ## 2026-12-03 — Yeni arayüz (Faz 2)
 
 - **Sekmeler:** Kütüphane, Kuyruk ve İstatistik ayrı görünümler; `1`–`3` ya da

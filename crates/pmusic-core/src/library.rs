@@ -8,6 +8,7 @@
 //! - Parça içermeyen alt klasörler ağaca eklenmez.
 
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,9 @@ pub const SUPPORTED_EXTS: [&str; 3] = [".mp3", ".flac", ".wav"];
 pub struct Track {
     pub name: String,
     pub path: PathBuf,
-    pub ext: String,
+    /// Küçük harf uzantı (nokta dahil). Taranan parçalarda `SUPPORTED_EXTS`
+    /// içindeki sabit dizgiyi paylaşır; parça başına ayrı ayırma yapılmaz.
+    pub ext: Cow<'static, str>,
 }
 
 impl Track {
@@ -112,11 +115,11 @@ fn scan_dir(folder: &mut Folder, visited: &mut HashSet<PathBuf>) {
                 .extension()
                 .map(|ext| format!(".{}", ext.to_string_lossy().to_lowercase()))
                 .unwrap_or_default();
-            if SUPPORTED_EXTS.contains(&ext.as_str()) {
+            if let Some(&known) = SUPPORTED_EXTS.iter().find(|known| **known == ext) {
                 folder.tracks.push(Track {
                     name: strip_extension(&name),
                     path: full,
-                    ext,
+                    ext: Cow::Borrowed(known),
                 });
             }
         }
@@ -135,6 +138,25 @@ pub fn flat_folders(root: &Folder) -> Vec<&Folder> {
     let mut out = Vec::new();
     collect(root, &mut out);
     out
+}
+
+/// Ağacı kopyalamadan düz klasör listesine çevirir (derinlik öncelikli,
+/// `flat_folders` ile aynı sıra). Dönen klasörlerin `children` alanı boştur.
+pub fn into_flat(root: Folder) -> Vec<Folder> {
+    let mut out = Vec::new();
+    move_flat(root, &mut out);
+    out
+}
+
+fn move_flat(mut folder: Folder, out: &mut Vec<Folder>) {
+    let children = std::mem::take(&mut folder.children);
+    if !folder.tracks.is_empty() {
+        folder.tracks.shrink_to_fit();
+        out.push(folder);
+    }
+    for child in children {
+        move_flat(child, out);
+    }
 }
 
 fn collect<'a>(folder: &'a Folder, out: &mut Vec<&'a Folder>) {
@@ -224,6 +246,22 @@ mod tests {
     }
 
     #[test]
+    fn into_flat_matches_flat_folders_without_children() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in ["a/x.mp3", "a/b/y.mp3", "c/z.flac", "top.wav"] {
+            let full = dir.path().join(path);
+            fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs::write(full, b"").unwrap();
+        }
+        let root = scan(dir.path()).unwrap();
+        let expected: Vec<PathBuf> = flat_folders(&root).iter().map(|f| f.path.clone()).collect();
+        let flat = into_flat(root);
+        let got: Vec<PathBuf> = flat.iter().map(|f| f.path.clone()).collect();
+        assert_eq!(got, expected);
+        assert!(flat.iter().all(|folder| folder.children.is_empty()));
+    }
+
+    #[test]
     fn flat_folders_lists_media_folders_depth_first() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("Muzik");
@@ -244,7 +282,7 @@ mod tests {
         let track = Track {
             name: "So What".to_string(),
             path: PathBuf::from("/m/Jazz/So What.mp3"),
-            ext: ".mp3".to_string(),
+            ext: ".mp3".into(),
         };
         let json = serde_json::to_string(&track).unwrap();
         assert_eq!(

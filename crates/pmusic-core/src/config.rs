@@ -94,7 +94,7 @@ mod tests {
         let queue = vec![Track {
             name: "So What".to_string(),
             path: PathBuf::from("/m/So What.mp3"),
-            ext: ".mp3".to_string(),
+            ext: ".mp3".into(),
         }];
         let json = serde_json::to_string(&queue).unwrap();
         assert_eq!(
@@ -110,7 +110,7 @@ mod tests {
         let queue = vec![Track {
             name: "A".to_string(),
             path: PathBuf::from("/m/a.mp3"),
-            ext: ".mp3".to_string(),
+            ext: ".mp3".into(),
         }];
 
         persistence::save_json(&path, &queue).unwrap();

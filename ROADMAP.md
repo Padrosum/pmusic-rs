@@ -22,7 +22,7 @@ düşük donanımda takip edilir. Sayıların hepsi release build içindir.
 | Ölçüm | Bugün (2026-11-15) | Hedef |
 |---|---:|---:|
 | İlk TUI karesi (4k parça, sıcak önbellek) | 19,6 ms (PTY) · bench: 3,8 ms; 50k: 43 ms ✅ | ≤ 15 ms; 50k parçada ≤ 60 ms |
-| İlk karede RSS | bench: 7,8 MiB (4k) ✅, 28,6 MiB (50k) | ≤ 10 MiB (4k), ≤ 25 MiB (50k) |
+| İlk karede RSS | bench: 7,0 MiB (4k) ✅, 16,6 MiB (50k) ✅ (2026-12-03) | ≤ 10 MiB (4k), ≤ 25 MiB (50k) |
 | Boşta CPU (oynatma yok) | %0,95 → **%0** (2026-12-02) ✅ | ~0: yalnız olay gelince uyanmalı |
 | Çalarken CPU (MP3 320k, tek çekirdek) | sessiz WAV: %2,6 → %0,73; MP3 ölçülmedi | ≤ %3 (modern), ≤ %10 (referans düşük donanım) |
 | Saniyedeki uyanma (oynatma sırasında) | ana döngü ~1–2 ✅; ses sunucusu ~117 | ≤ 2 ana döngü; ses tamponu Faz 1.3 |
@@ -84,17 +84,26 @@ boştayken bile saniyede bir uyanıyor (`run.rs` → `event_loop`, `app.rs` →
       50k parçada kaydırma O(görünür satır) olur. (2026-12-03)
 
 ### 1.2 Bellek ve veri düzeni
-- [ ] Kütüphane modeli kompaktlaştırılır: yollar tek bir arena/`Box<str>`
+- [x] Kütüphane modeli kompaktlaştırılır: yollar tek bir arena/`Box<str>`
       havuzunda, parça başına sabit boyutlu kayıt; tekrarlanan sanatçı/albüm
-      dizgileri bir kez saklanır (interning).
-- [ ] Metadata indeksi diske önbelleklenir
+      dizgileri bir kez saklanır (interning). *(2026-12-03) Asıl israf
+      taranan ağacın her klasörde alt ağacıyla kopyalanmasıydı; ağaç artık
+      kopyalanmadan düz listeye taşınıyor, uzantı parça başına ayrılmıyor.
+      50k parçada RSS 28,6 → 16,6 MiB. Arena ve interning ölçüm sonrası
+      gereksiz bulundu (künye yalnız görünür klasörler için tutuluyor).*
+- [x] Metadata indeksi diske önbelleklenir
       (`~/.cache/pmusic/meta.bin`, mtime+boyut anahtarlı). İkinci açılışta
-      etiketler dosyalardan tekrar okunmaz.
-- [ ] Probe paralelliği çekirdek sayısına göre sınırlanır; düşük donanımda
+      etiketler dosyalardan tekrar okunmaz. *(2026-12-03) Tek dosya yerine
+      klasör başına `~/.cache/pmusic/meta/<özet>.bin`: belleğe yalnız bakılan
+      klasör girer. Silinen klasörlerin dosyaları açılışta temizlenir.*
+- [x] Probe paralelliği çekirdek sayısına göre sınırlanır; düşük donanımda
       arka plan indeksi arayüzü ve sesi aç bırakmaz. Ses thread'i en yüksek
-      önceliği alır, indeks thread'leri `nice`'lanır.
-- [ ] Kapak görüntüleri boyut anahtarlı LRU önbellekte tutulur ve sınırlı
-      bellek kullanır.
+      önceliği alır, indeks thread'leri `nice`'lanır. *(2026-12-03) Sabit
+      havuz (çekirdeklerin yarısı, 1–4), işçiler ve kapak işi `nice 10`. Ses
+      thread'inin önceliğini yükseltmek yetki ister; onun yerine arka plan
+      düşürüldü.*
+- [x] Kapak görüntüleri boyut anahtarlı LRU önbellekte tutulur ve sınırlı
+      bellek kullanır. *(2026-12-03) En çok 8 kayıt ve 1 MiB.*
 
 ### 1.3 Ses yolu
 - [ ] Çalarken CPU profillenir (`perf`, `cargo flamegraph`); çözücü ve

@@ -6,6 +6,7 @@
 //! - `scan_ms`: kütüphane taraması (dosya adları), 5 koşunun medyanı
 //! - `first_frame_ms`: tarama + `App` kurulumu + ilk kare (bellek içi terminal)
 //! - `meta_ms`: tüm parçaların künyesini sırayla okumak (soğuk arka plan işi)
+//! - `meta_cached_ms`: aynı iş, künye disk önbelleği dolu iken (ikinci açılış)
 //! - `rss_kib` / `peak_rss_kib`: ilk kareden sonraki ve en yüksek bellek
 //!
 //! Parçalar küçük, geçerli WAV dosyalarıdır; disk kullanımı 50k parçada
@@ -34,6 +35,8 @@ pub struct BenchResult {
     pub scan_ms: f64,
     pub first_frame_ms: f64,
     pub meta_ms: f64,
+    #[serde(default)]
+    pub meta_cached_ms: f64,
     pub rss_kib: u64,
     pub peak_rss_kib: u64,
 }
@@ -159,6 +162,21 @@ pub fn run_single(tracks: usize, cols: u16, rows: u16) -> anyhow::Result<BenchRe
         std::hint::black_box(pmusic_core::meta::probe(path));
     }
     let meta = started.elapsed();
+
+    // İkinci açılış: önbellek bir kez doldurulur, sonra ölçülür.
+    let cache = Fixture {
+        root: fixture.root.with_extension("meta-cache"),
+    };
+    let fill = |paths: Vec<PathBuf>| {
+        pmusic_core::meta_cache::probe_many(paths, Some(&cache.root), |_, info| {
+            std::hint::black_box(info);
+            true
+        })
+    };
+    fill(paths.clone());
+    let started = Instant::now();
+    fill(paths);
+    let meta_cached = started.elapsed();
     let (_, peak_rss_kib) = rss();
 
     drop(app);
@@ -167,6 +185,7 @@ pub fn run_single(tracks: usize, cols: u16, rows: u16) -> anyhow::Result<BenchRe
         scan_ms: ms(median(scans)),
         first_frame_ms: ms(first_frame),
         meta_ms: ms(meta),
+        meta_cached_ms: ms(meta_cached),
         rss_kib,
         peak_rss_kib,
     })

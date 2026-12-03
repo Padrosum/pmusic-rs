@@ -194,8 +194,8 @@ pub fn filter_tracks(folders: &[Folder], query: &str) -> Vec<Track> {
 
 pub struct App {
     pub root_dir: PathBuf,
-    pub root: Folder,
-    /// Parça içeren klasörlerin düz listesi (Go `folders`).
+    /// Parça içeren klasörlerin düz listesi (Go `folders`). Tarama ağacı
+    /// kopyalanmadan buraya taşınır; `children` alanları boştur.
     pub folders: Vec<Folder>,
     pub focused: Panel,
     pub folder_idx: usize,
@@ -303,6 +303,10 @@ impl App {
     /// Gerçek uygulama: kütüphaneyi tarar, ses cihazını açar, kuyruğu yükler.
     pub fn new(root_dir: impl AsRef<Path>) -> anyhow::Result<Self> {
         let mut app = Self::new_offline(root_dir)?;
+        if std::env::var_os("PMUSIC_NO_META_CACHE").is_none() {
+            app.probe
+                .set_cache_dir(pmusic_core::meta_cache::default_dir());
+        }
         app.start_watcher();
         app.queue_path = config::queue_path();
         app.load_saved_queue();
@@ -354,17 +358,12 @@ impl App {
     /// Ses cihazı olmadan kurulum (testler ve başsız ortamlar).
     pub fn new_offline(root_dir: impl AsRef<Path>) -> anyhow::Result<Self> {
         let root_dir = root_dir.as_ref().to_path_buf();
-        let root = library::scan(&root_dir)?;
-        let folders = library::flat_folders(&root)
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>();
+        let folders = library::into_flat(library::scan(&root_dir)?);
         let theme = Theme::default();
         let (online_tx, online_rx) = mpsc::channel();
 
         let mut app = Self {
             root_dir,
-            root,
             folders,
             focused: Panel::Folders,
             folder_idx: 0,
@@ -1491,11 +1490,10 @@ impl App {
         self.artwork.clear();
         match library::scan(&self.root_dir) {
             Ok(root) => {
-                self.folders = library::flat_folders(&root).into_iter().cloned().collect();
-                self.root = root;
+                self.folders = library::into_flat(root);
                 self.search_query.clear();
                 if let Some(catalog) = self.catalog.as_ref() {
-                    let flat = library::flat_folders(&self.root);
+                    let flat: Vec<&Folder> = self.folders.iter().collect();
                     self.catalog = Some(catalog.resolve(&self.root_dir, &flat));
                 }
                 self.refresh_search();
@@ -1506,7 +1504,7 @@ impl App {
     }
 
     pub fn reload_catalog(&mut self) {
-        let folders = library::flat_folders(&self.root);
+        let folders: Vec<&Folder> = self.folders.iter().collect();
         let options = CatalogOptions {
             music_dir: self.root_dir.clone(),
             config_dir: config::app_dir().unwrap_or_default(),
@@ -2603,7 +2601,7 @@ mod tests {
             track.path.display()
         );
         let doc = pmusic_catalog::parse_json(json.as_bytes()).unwrap();
-        let flat = pmusic_core::library::flat_folders(&app.root);
+        let flat: Vec<&pmusic_core::Folder> = app.folders.iter().collect();
         app.catalog = Some(pmusic_catalog::build(
             dir.path().join("library.gl"),
             doc,

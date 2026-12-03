@@ -332,10 +332,11 @@ fn bench_command(args: &[String]) -> anyhow::Result<()> {
         let result: pmusic_tui::bench::BenchResult =
             serde_json::from_slice(&output.stdout).context("ölçüm çıktısı okunamadı")?;
         eprintln!(
-            "ilk kare {:.1} ms · tarama {:.1} ms · künye {:.0} ms · RSS {:.1} MiB",
+            "ilk kare {:.1} ms · tarama {:.1} ms · künye {:.0} ms (önbellekten {:.0} ms) · RSS {:.1} MiB",
             result.first_frame_ms,
             result.scan_ms,
             result.meta_ms,
+            result.meta_cached_ms,
             result.rss_kib as f64 / 1024.0
         );
         results.push(result);
