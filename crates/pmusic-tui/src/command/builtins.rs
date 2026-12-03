@@ -265,7 +265,7 @@ pub fn commands() -> &'static [Command] {
             ),
             command(
                 "view",
-                &["v"],
+                &[],
                 "Interface",
                 "Switch view (library, queue, stats)",
                 ":view library|queue|stats",

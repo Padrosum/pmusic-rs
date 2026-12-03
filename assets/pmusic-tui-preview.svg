@@ -1,93 +1,341 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc">
-  <title id="title">pmusic-rs terminal interface preview</title>
-  <desc id="desc">Adaptive Ratatui layout: collections, a track table with artist and duration columns, an album panel with cover placeholder, a now-playing block with progress bar, and contextual key hints.</desc>
-  <defs>
-    <linearGradient id="screen" x2="0" y2="1"><stop stop-color="#1e2030"/><stop offset="1" stop-color="#181825"/></linearGradient>
-    <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#08080f" flood-opacity=".45"/></filter>
-    <linearGradient id="bar" x2="1" y2="0"><stop stop-color="#8aadf4"/><stop offset="1" stop-color="#c6a0f6"/></linearGradient>
-  </defs>
-  <rect width="1200" height="760" rx="24" fill="#11111b"/>
-  <rect x="32" y="28" width="1136" height="704" rx="18" fill="url(#screen)" stroke="#363a4f" stroke-width="2" filter="url(#shadow)"/>
-
-  <rect x="50" y="40" width="150" height="34" rx="8" fill="#8aadf4"/>
-  <text x="68" y="64" fill="#181825" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="19" font-weight="800">♪ pmusic</text>
-  <text x="222" y="64" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="700">library</text>
-  <text x="310" y="64" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16">/ Jazz</text>
-  <text x="1120" y="64" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">2 collections · 7 tracks</text>
-
-  <rect x="50" y="104" width="330" height="470" rx="14" fill="#24273a" stroke="#8aadf4" stroke-width="2"/>
-  <text x="74" y="138" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="2">COLLECTIONS</text>
-  <text x="350" y="138" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">02</text>
-
-  <rect x="62" y="156" width="306" height="36" rx="7" fill="#363a4f"/>
-  <text x="76" y="182" fill="#f4dbd6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" font-weight="700">› Jazz</text>
-  <text x="350" y="182" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">5</text>
-  <text x="76" y="224" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">  Rock</text>
-  <text x="350" y="224" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">2</text>
-  <text x="76" y="266" fill="#c6a0f6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">♫ Late night</text>
-  <text x="76" y="308" fill="#c6a0f6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">♫ Focus</text>
-  <text x="76" y="350" fill="#c6a0f6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">♫ Sunday</text>
-  <text x="74" y="530" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">Yerel klasörler ve playlist'ler.</text>
-  <rect x="404" y="104" width="452" height="470" rx="14" fill="#24273a" stroke="#494d64" stroke-width="2"/>
-  <text x="428" y="138" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="2">TRACKS · JAZZ</text>
-  <text x="838" y="138" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">5</text>
-
-  <text x="434" y="178" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">1</text>
-  <text x="452" y="178" fill="#a6da95" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">▶</text>
-  <text x="474" y="178" fill="#a6da95" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5" font-weight="700">So What</text>
-  <text x="662" y="178" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Miles Davis</text>
-  <text x="838" y="178" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">9:05</text>
-  <text x="434" y="226" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">2</text>
-  <text x="452" y="226" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14"> </text>
-  <text x="474" y="226" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5">Blue in Green</text>
-  <text x="662" y="226" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Miles Davis</text>
-  <text x="838" y="226" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">9:47</text>
-  <rect x="414" y="252" width="432" height="34" rx="7" fill="#363a4f"/>
-  <text x="434" y="274" text-anchor="end" fill="#f4dbd6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">3</text>
-  <text x="452" y="274" fill="#f4dbd6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14"> </text>
-  <text x="474" y="274" fill="#f4dbd6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5" font-weight="700">Flamenco Sketches</text>
-  <text x="662" y="274" fill="#f4dbd6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Miles Davis</text>
-  <text x="838" y="274" text-anchor="end" fill="#f4dbd6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">5:37</text>
-  <text x="434" y="322" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">4</text>
-  <text x="452" y="322" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14"> </text>
-  <text x="474" y="322" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5">Freddie Freeloader</text>
-  <text x="662" y="322" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Miles Davis</text>
-  <text x="838" y="322" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">11:33</text>
-  <text x="434" y="370" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">5</text>
-  <text x="452" y="370" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14"> </text>
-  <text x="474" y="370" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5">All Blues</text>
-  <text x="662" y="370" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Miles Davis</text>
-  <text x="838" y="370" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">11:41</text>
-  <text x="434" y="418" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">6</text>
-  <text x="452" y="418" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14"> </text>
-  <text x="474" y="418" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14.5">'Round Midnight</text>
-  <text x="662" y="418" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">T. Monk</text>
-  <text x="838" y="418" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">6:37</text>
-  <rect x="880" y="104" width="270" height="470" rx="14" fill="#24273a" stroke="#494d64" stroke-width="2"/>
-  <text x="904" y="138" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="2">ALBUM</text>
-  <text x="1126" y="138" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">FLAC · 44.1 kHz</text>
-  <rect x="923" y="176" width="184" height="112" rx="10" fill="none" stroke="#494d64" stroke-width="2"/>
-  <text x="1015" y="238" text-anchor="middle" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="26" font-weight="800">KB</text>
-  <text x="1015" y="266" text-anchor="middle" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">kapak yok</text>
-  <text x="904" y="344" fill="#f5a97f" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="700">Kind of Blue</text>
-  <text x="904" y="374" fill="#cad3f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">Miles Davis</text>
-  <text x="904" y="402" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">FLAC · 44.1 kHz · 16-bit</text>
-  <text x="1090" y="470" text-anchor="middle" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">/\_/\</text>
-  <text x="1090" y="488" text-anchor="middle" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">(^.^)</text>
-  <text x="1090" y="506" text-anchor="middle" fill="#8aadf4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">&gt;♫ &lt;</text>
-
-  <rect x="50" y="590" width="1100" height="96" rx="12" fill="#24273a" stroke="#363a4f" stroke-width="2"/>
-  <text x="74" y="614" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" letter-spacing="2">NOW PLAYING</text>
-  <text x="1126" y="614" text-anchor="end" fill="#a6da95" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">çalıyor</text>
-  <text x="74" y="644" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15"><tspan fill="#a6da95" font-weight="700">▶  So What</tspan><tspan fill="#b8c0e0"> — Miles Davis</tspan></text>
-  <text x="1126" y="644" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">Kind of Blue</text>
-  <text x="74" y="676" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">2:14</text>
-  <rect x="126" y="666" width="790" height="7" rx="4" fill="#363a4f"/>
-  <rect x="126" y="666" width="236" height="7" rx="4" fill="url(#bar)"/>
-  <circle cx="362" cy="669.5" r="6" fill="#8aadf4"/>
-  <text x="936" y="676" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">9:05</text>
-  <text x="1126" y="676" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">↺  80%   (^.^)♪</text>
-
-  <text x="72" y="716" xml:space="preserve" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5"><tspan fill="#c6a0f6">j/k</tspan><tspan fill="#5b6078"> gez · </tspan><tspan fill="#c6a0f6">h/l</tspan><tspan fill="#5b6078"> panel · </tspan><tspan fill="#c6a0f6">enter</tspan><tspan fill="#5b6078"> çal · </tspan><tspan fill="#c6a0f6">boşluk</tspan><tspan fill="#5b6078"> duraklat · </tspan><tspan fill="#c6a0f6">a</tspan><tspan fill="#5b6078"> kuyruk · </tspan><tspan fill="#c6a0f6">/</tspan><tspan fill="#5b6078"> ara · </tspan><tspan fill="#c6a0f6">:</tspan><tspan fill="#5b6078"> komut · </tspan><tspan fill="#c6a0f6">?</tspan><tspan fill="#5b6078"> yardım</tspan></text>
-  <text x="1128" y="716" text-anchor="end" fill="#5b6078" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12">vol 80%</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="564" viewBox="0 0 1200 564" role="img" aria-label="pmusic terminal arayüzü">
+<rect width="100%" height="100%" rx="10" fill="#1e1e2e"/>
+<g transform="translate(12 12)" font-family="'JetBrains Mono','DejaVu Sans Mono',Menlo,monospace" font-size="14" xml:space="preserve">
+<rect x="0.0" y="0.0" width="84.0" height="18" fill="#8aadf4"/>
+<rect x="84.0" y="0.0" width="8.4" height="18" fill="#1e2030"/>
+<rect x="92.4" y="0.0" width="109.2" height="18" fill="#363a4f"/>
+<rect x="201.6" y="0.0" width="8.4" height="18" fill="#1e2030"/>
+<rect x="210.0" y="0.0" width="84.0" height="18" fill="#1e2030"/>
+<rect x="294.0" y="0.0" width="8.4" height="18" fill="#1e2030"/>
+<rect x="302.4" y="0.0" width="117.6" height="18" fill="#1e2030"/>
+<rect x="420.0" y="0.0" width="680.4" height="18" fill="#1e2030"/>
+<rect x="1100.4" y="0.0" width="75.6" height="18" fill="#1e2030"/>
+<rect x="0.0" y="18.0" width="84.0" height="18" fill="#24273a"/>
+<rect x="84.0" y="18.0" width="226.8" height="18" fill="#24273a"/>
+<rect x="310.8" y="18.0" width="16.8" height="18" fill="#24273a"/>
+<rect x="327.6" y="18.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="18.0" width="33.6" height="18" fill="#24273a"/>
+<rect x="369.6" y="18.0" width="478.8" height="18" fill="#24273a"/>
+<rect x="848.4" y="18.0" width="16.8" height="18" fill="#24273a"/>
+<rect x="865.2" y="18.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="18.0" width="50.4" height="18" fill="#24273a"/>
+<rect x="924.0" y="18.0" width="252.0" height="18" fill="#24273a"/>
+<rect x="0.0" y="36.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="302.4" y="36.0" width="16.8" height="18" fill="#24273a"/>
+<rect x="319.2" y="36.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="327.6" y="36.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="36.0" width="529.2" height="18" fill="#363a4f"/>
+<rect x="865.2" y="36.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="36.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="54.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="302.4" y="54.0" width="16.8" height="18" fill="#24273a"/>
+<rect x="319.2" y="54.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="327.6" y="54.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="54.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="344.4" y="54.0" width="33.6" height="18" fill="#24273a"/>
+<rect x="378.0" y="54.0" width="310.8" height="18" fill="#24273a"/>
+<rect x="688.8" y="54.0" width="176.4" height="18" fill="#24273a"/>
+<rect x="865.2" y="54.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="54.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="72.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="302.4" y="72.0" width="16.8" height="18" fill="#24273a"/>
+<rect x="319.2" y="72.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="327.6" y="72.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="72.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="344.4" y="72.0" width="33.6" height="18" fill="#24273a"/>
+<rect x="378.0" y="72.0" width="16.8" height="18" fill="#24273a"/>
+<rect x="394.8" y="72.0" width="294.0" height="18" fill="#24273a"/>
+<rect x="688.8" y="72.0" width="176.4" height="18" fill="#24273a"/>
+<rect x="865.2" y="72.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="72.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="90.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="302.4" y="90.0" width="16.8" height="18" fill="#24273a"/>
+<rect x="319.2" y="90.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="327.6" y="90.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="90.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="344.4" y="90.0" width="33.6" height="18" fill="#24273a"/>
+<rect x="378.0" y="90.0" width="16.8" height="18" fill="#24273a"/>
+<rect x="394.8" y="90.0" width="294.0" height="18" fill="#24273a"/>
+<rect x="688.8" y="90.0" width="176.4" height="18" fill="#24273a"/>
+<rect x="865.2" y="90.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="90.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="108.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="108.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="108.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="344.4" y="108.0" width="33.6" height="18" fill="#24273a"/>
+<rect x="378.0" y="108.0" width="16.8" height="18" fill="#24273a"/>
+<rect x="394.8" y="108.0" width="294.0" height="18" fill="#24273a"/>
+<rect x="688.8" y="108.0" width="176.4" height="18" fill="#24273a"/>
+<rect x="865.2" y="108.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="108.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="126.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="126.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="126.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="344.4" y="126.0" width="33.6" height="18" fill="#24273a"/>
+<rect x="378.0" y="126.0" width="16.8" height="18" fill="#24273a"/>
+<rect x="394.8" y="126.0" width="294.0" height="18" fill="#24273a"/>
+<rect x="688.8" y="126.0" width="176.4" height="18" fill="#24273a"/>
+<rect x="865.2" y="126.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="126.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="144.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="144.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="144.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="144.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="144.0" width="100.8" height="18" fill="#24273a"/>
+<rect x="974.4" y="144.0" width="92.4" height="18" fill="#24273a"/>
+<rect x="1066.8" y="144.0" width="109.2" height="18" fill="#24273a"/>
+<rect x="0.0" y="162.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="162.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="162.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="162.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="162.0" width="100.8" height="18" fill="#24273a"/>
+<rect x="974.4" y="162.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="982.8" y="162.0" width="33.6" height="18" fill="#24273a"/>
+<rect x="1016.4" y="162.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="1024.8" y="162.0" width="33.6" height="18" fill="#24273a"/>
+<rect x="1058.4" y="162.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="1066.8" y="162.0" width="109.2" height="18" fill="#24273a"/>
+<rect x="0.0" y="180.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="180.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="180.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="180.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="180.0" width="100.8" height="18" fill="#24273a"/>
+<rect x="974.4" y="180.0" width="92.4" height="18" fill="#24273a"/>
+<rect x="1066.8" y="180.0" width="109.2" height="18" fill="#24273a"/>
+<rect x="0.0" y="198.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="198.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="198.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="198.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="198.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="216.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="216.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="216.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="216.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="216.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="234.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="234.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="234.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="234.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="234.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="252.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="252.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="252.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="252.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="252.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="270.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="270.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="270.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="270.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="270.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="288.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="288.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="288.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="288.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="288.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="306.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="306.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="306.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="306.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="306.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="324.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="324.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="324.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="324.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="324.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="342.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="342.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="342.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="342.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="342.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="882.0" y="342.0" width="176.4" height="18" fill="#24273a"/>
+<rect x="1058.4" y="342.0" width="117.6" height="18" fill="#24273a"/>
+<rect x="0.0" y="360.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="360.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="360.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="360.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="360.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="378.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="378.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="378.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="378.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="378.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="882.0" y="378.0" width="126.0" height="18" fill="#24273a"/>
+<rect x="1008.0" y="378.0" width="168.0" height="18" fill="#24273a"/>
+<rect x="0.0" y="396.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="396.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="396.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="396.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="396.0" width="218.4" height="18" fill="#24273a"/>
+<rect x="1092.0" y="396.0" width="42.0" height="18" fill="#24273a"/>
+<rect x="1134.0" y="396.0" width="42.0" height="18" fill="#24273a"/>
+<rect x="0.0" y="414.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="414.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="414.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="414.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="414.0" width="218.4" height="18" fill="#24273a"/>
+<rect x="1092.0" y="414.0" width="42.0" height="18" fill="#24273a"/>
+<rect x="1134.0" y="414.0" width="42.0" height="18" fill="#24273a"/>
+<rect x="0.0" y="432.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="432.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="432.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="432.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="432.0" width="218.4" height="18" fill="#24273a"/>
+<rect x="1092.0" y="432.0" width="42.0" height="18" fill="#24273a"/>
+<rect x="1134.0" y="432.0" width="42.0" height="18" fill="#24273a"/>
+<rect x="0.0" y="450.0" width="327.6" height="18" fill="#24273a"/>
+<rect x="327.6" y="450.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="336.0" y="450.0" width="529.2" height="18" fill="#24273a"/>
+<rect x="865.2" y="450.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="873.6" y="450.0" width="302.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="468.0" width="1176.0" height="18" fill="#24273a"/>
+<rect x="0.0" y="486.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="8.4" y="486.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="16.8" y="486.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="25.2" y="486.0" width="75.6" height="18" fill="#24273a"/>
+<rect x="100.8" y="486.0" width="386.4" height="18" fill="#24273a"/>
+<rect x="487.2" y="486.0" width="588.0" height="18" fill="#24273a"/>
+<rect x="1075.2" y="486.0" width="25.2" height="18" fill="#24273a"/>
+<rect x="1100.4" y="486.0" width="67.2" height="18" fill="#24273a"/>
+<rect x="1167.6" y="486.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="504.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="8.4" y="504.0" width="403.2" height="18" fill="#24273a"/>
+<rect x="411.6" y="504.0" width="646.8" height="18" fill="#24273a"/>
+<rect x="1058.4" y="504.0" width="16.8" height="18" fill="#24273a"/>
+<rect x="1075.2" y="504.0" width="92.4" height="18" fill="#24273a"/>
+<rect x="1167.6" y="504.0" width="8.4" height="18" fill="#24273a"/>
+<rect x="0.0" y="522.0" width="8.4" height="18" fill="#1e2030"/>
+<rect x="8.4" y="522.0" width="42.0" height="18" fill="#1e2030"/>
+<rect x="50.4" y="522.0" width="58.8" height="18" fill="#1e2030"/>
+<rect x="109.2" y="522.0" width="50.4" height="18" fill="#1e2030"/>
+<rect x="159.6" y="522.0" width="100.8" height="18" fill="#1e2030"/>
+<rect x="260.4" y="522.0" width="25.2" height="18" fill="#1e2030"/>
+<rect x="285.6" y="522.0" width="151.2" height="18" fill="#1e2030"/>
+<rect x="436.8" y="522.0" width="8.4" height="18" fill="#1e2030"/>
+<rect x="445.2" y="522.0" width="92.4" height="18" fill="#1e2030"/>
+<rect x="537.6" y="522.0" width="8.4" height="18" fill="#1e2030"/>
+<rect x="546.0" y="522.0" width="58.8" height="18" fill="#1e2030"/>
+<rect x="604.8" y="522.0" width="8.4" height="18" fill="#1e2030"/>
+<rect x="613.2" y="522.0" width="75.6" height="18" fill="#1e2030"/>
+<rect x="688.8" y="522.0" width="8.4" height="18" fill="#1e2030"/>
+<rect x="697.2" y="522.0" width="58.8" height="18" fill="#1e2030"/>
+<rect x="756.0" y="522.0" width="420.0" height="18" fill="#1e2030"/>
+<text x="0.0" y="13.5" fill="#181825" font-weight="bold" textLength="84.0" lengthAdjust="spacingAndGlyphs"> ♪ pmusic </text>
+<text x="92.4" y="13.5" fill="#f4dbd6" font-weight="bold" textLength="109.2" lengthAdjust="spacingAndGlyphs"> 1 Kütüphane </text>
+<text x="210.0" y="13.5" fill="#5b6078" textLength="84.0" lengthAdjust="spacingAndGlyphs"> 2 Kuyruk </text>
+<text x="302.4" y="13.5" fill="#5b6078" textLength="117.6" lengthAdjust="spacingAndGlyphs"> 3 İstatistik </text>
+<text x="1100.4" y="13.5" fill="#5b6078" textLength="75.6" lengthAdjust="spacingAndGlyphs">12 parça </text>
+<text x="0.0" y="31.5" fill="#5b6078" textLength="84.0" lengthAdjust="spacingAndGlyphs"> Klasörler</text>
+<text x="310.8" y="31.5" fill="#5b6078" textLength="16.8" lengthAdjust="spacingAndGlyphs">4 </text>
+<text x="327.6" y="31.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="336.0" y="31.5" fill="#f5a97f" font-weight="bold" textLength="33.6" lengthAdjust="spacingAndGlyphs"> Caz</text>
+<text x="848.4" y="31.5" fill="#5b6078" textLength="16.8" lengthAdjust="spacingAndGlyphs">6 </text>
+<text x="865.2" y="31.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="873.6" y="31.5" fill="#5b6078" textLength="50.4" lengthAdjust="spacingAndGlyphs"> Albüm</text>
+<text x="0.0" y="49.5" fill="#cad3f5" textLength="302.4" lengthAdjust="spacingAndGlyphs">   Ambient                          </text>
+<text x="302.4" y="49.5" fill="#5b6078" textLength="16.8" lengthAdjust="spacingAndGlyphs"> 2</text>
+<text x="327.6" y="49.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="336.0" y="49.5" fill="#f4dbd6" font-weight="bold" textLength="529.2" lengthAdjust="spacingAndGlyphs">   1   Liman Işıkları                     Deniz Aksu Kua…  6:52</text>
+<text x="865.2" y="49.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="0.0" y="67.5" fill="#cad3f5" textLength="302.4" lengthAdjust="spacingAndGlyphs">   Anadolu Rock                     </text>
+<text x="302.4" y="67.5" fill="#5b6078" textLength="16.8" lengthAdjust="spacingAndGlyphs"> 3</text>
+<text x="327.6" y="67.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="344.4" y="67.5" fill="#5b6078" textLength="33.6" lengthAdjust="spacingAndGlyphs">  2 </text>
+<text x="378.0" y="67.5" fill="#a6da95" font-weight="bold" textLength="310.8" lengthAdjust="spacingAndGlyphs">▶ Mavi Saat                          </text>
+<text x="688.8" y="67.5" fill="#5b6078" textLength="176.4" lengthAdjust="spacingAndGlyphs">Deniz Aksu Kua…  6:05</text>
+<text x="865.2" y="67.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="0.0" y="85.5" fill="#8aadf4" textLength="302.4" lengthAdjust="spacingAndGlyphs"> › Caz                              </text>
+<text x="302.4" y="85.5" fill="#5b6078" textLength="16.8" lengthAdjust="spacingAndGlyphs"> 6</text>
+<text x="327.6" y="85.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="344.4" y="85.5" fill="#5b6078" textLength="33.6" lengthAdjust="spacingAndGlyphs">  3 </text>
+<text x="394.8" y="85.5" fill="#cad3f5" textLength="294.0" lengthAdjust="spacingAndGlyphs">Kaldırım Taşları                   </text>
+<text x="688.8" y="85.5" fill="#5b6078" textLength="176.4" lengthAdjust="spacingAndGlyphs">Deniz Aksu Kua…  4:58</text>
+<text x="865.2" y="85.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="0.0" y="103.5" fill="#cad3f5" textLength="302.4" lengthAdjust="spacingAndGlyphs">   Klasik                           </text>
+<text x="302.4" y="103.5" fill="#5b6078" textLength="16.8" lengthAdjust="spacingAndGlyphs"> 1</text>
+<text x="327.6" y="103.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="344.4" y="103.5" fill="#5b6078" textLength="33.6" lengthAdjust="spacingAndGlyphs">  4 </text>
+<text x="394.8" y="103.5" fill="#cad3f5" textLength="294.0" lengthAdjust="spacingAndGlyphs">Son Vapur                          </text>
+<text x="688.8" y="103.5" fill="#5b6078" textLength="176.4" lengthAdjust="spacingAndGlyphs">Deniz Aksu Kua…  8:41</text>
+<text x="865.2" y="103.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="327.6" y="121.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="344.4" y="121.5" fill="#5b6078" textLength="33.6" lengthAdjust="spacingAndGlyphs">  5 </text>
+<text x="394.8" y="121.5" fill="#cad3f5" textLength="294.0" lengthAdjust="spacingAndGlyphs">Sis                                </text>
+<text x="688.8" y="121.5" fill="#5b6078" textLength="176.4" lengthAdjust="spacingAndGlyphs">Deniz Aksu Kua…  5:37</text>
+<text x="865.2" y="121.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="327.6" y="139.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="344.4" y="139.5" fill="#5b6078" textLength="33.6" lengthAdjust="spacingAndGlyphs">  6 </text>
+<text x="394.8" y="139.5" fill="#cad3f5" textLength="294.0" lengthAdjust="spacingAndGlyphs">Eve Dönüş                          </text>
+<text x="688.8" y="139.5" fill="#5b6078" textLength="176.4" lengthAdjust="spacingAndGlyphs">Deniz Aksu Kua…  7:26</text>
+<text x="865.2" y="139.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="327.6" y="157.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="157.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="974.4" y="157.5" fill="#5b6078" textLength="92.4" lengthAdjust="spacingAndGlyphs">╭─────────╮</text>
+<text x="327.6" y="175.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="175.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="974.4" y="175.5" fill="#5b6078" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="1016.4" y="175.5" fill="#f5a97f" font-weight="bold" textLength="8.4" lengthAdjust="spacingAndGlyphs">…</text>
+<text x="1058.4" y="175.5" fill="#5b6078" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="327.6" y="193.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="193.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="974.4" y="193.5" fill="#5b6078" textLength="92.4" lengthAdjust="spacingAndGlyphs">╰─────────╯</text>
+<text x="327.6" y="211.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="211.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="327.6" y="229.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="229.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="327.6" y="247.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="247.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="327.6" y="265.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="265.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="327.6" y="283.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="283.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="327.6" y="301.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="301.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="327.6" y="319.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="319.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="327.6" y="337.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="337.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="327.6" y="355.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="355.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="882.0" y="355.5" fill="#f5a97f" font-weight="bold" textLength="176.4" lengthAdjust="spacingAndGlyphs">Gece Yarısı Seansları</text>
+<text x="327.6" y="373.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="373.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="873.6" y="373.5" fill="#cad3f5" textLength="302.4" lengthAdjust="spacingAndGlyphs"> Deniz Aksu Kuarteti                </text>
+<text x="327.6" y="391.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="391.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="882.0" y="391.5" fill="#5b6078" textLength="126.0" lengthAdjust="spacingAndGlyphs">FLAC · 44.1 kHz</text>
+<text x="327.6" y="409.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="409.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="1092.0" y="409.5" fill="#8aadf4" font-weight="bold" textLength="42.0" lengthAdjust="spacingAndGlyphs">/\_/\</text>
+<text x="327.6" y="427.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="427.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="1092.0" y="427.5" fill="#8aadf4" font-weight="bold" textLength="42.0" lengthAdjust="spacingAndGlyphs">(^.^)</text>
+<text x="327.6" y="445.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="445.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="1092.0" y="445.5" fill="#8aadf4" font-weight="bold" textLength="42.0" lengthAdjust="spacingAndGlyphs">&gt;♪ &lt; </text>
+<text x="327.6" y="463.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="865.2" y="463.5" fill="#494d64" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="0.0" y="481.5" fill="#494d64" textLength="1176.0" lengthAdjust="spacingAndGlyphs">────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────</text>
+<text x="8.4" y="499.5" fill="#a6da95" textLength="8.4" lengthAdjust="spacingAndGlyphs">▶</text>
+<text x="25.2" y="499.5" fill="#a6da95" font-weight="bold" textLength="75.6" lengthAdjust="spacingAndGlyphs">Mavi Saat</text>
+<text x="100.8" y="499.5" fill="#5b6078" textLength="386.4" lengthAdjust="spacingAndGlyphs"> — Deniz Aksu Kuarteti · Gece Yarısı Seansları</text>
+<text x="1075.2" y="499.5" fill="#5b6078" textLength="25.2" lengthAdjust="spacingAndGlyphs">70%</text>
+<text x="1100.4" y="499.5" fill="#8aadf4" font-weight="bold" textLength="67.2" lengthAdjust="spacingAndGlyphs">  (^.^)♪</text>
+<text x="8.4" y="517.5" fill="#8aadf4" textLength="403.2" lengthAdjust="spacingAndGlyphs">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━●</text>
+<text x="411.6" y="517.5" fill="#5b6078" textLength="646.8" lengthAdjust="spacingAndGlyphs">─────────────────────────────────────────────────────────────────────────────</text>
+<text x="1075.2" y="517.5" fill="#5b6078" textLength="92.4" lengthAdjust="spacingAndGlyphs">2:17 / 6:05</text>
+<text x="8.4" y="535.5" fill="#c6a0f6" font-weight="bold" textLength="42.0" lengthAdjust="spacingAndGlyphs">enter</text>
+<text x="50.4" y="535.5" fill="#5b6078" textLength="58.8" lengthAdjust="spacingAndGlyphs"> çal · </text>
+<text x="109.2" y="535.5" fill="#c6a0f6" font-weight="bold" textLength="50.4" lengthAdjust="spacingAndGlyphs">boşluk</text>
+<text x="159.6" y="535.5" fill="#5b6078" textLength="100.8" lengthAdjust="spacingAndGlyphs"> duraklat · </text>
+<text x="260.4" y="535.5" fill="#c6a0f6" font-weight="bold" textLength="25.2" lengthAdjust="spacingAndGlyphs">n/p</text>
+<text x="285.6" y="535.5" fill="#5b6078" textLength="151.2" lengthAdjust="spacingAndGlyphs"> sonraki/önceki · </text>
+<text x="436.8" y="535.5" fill="#c6a0f6" font-weight="bold" textLength="8.4" lengthAdjust="spacingAndGlyphs">a</text>
+<text x="445.2" y="535.5" fill="#5b6078" textLength="92.4" lengthAdjust="spacingAndGlyphs"> kuyruğa · </text>
+<text x="537.6" y="535.5" fill="#c6a0f6" font-weight="bold" textLength="8.4" lengthAdjust="spacingAndGlyphs">/</text>
+<text x="546.0" y="535.5" fill="#5b6078" textLength="58.8" lengthAdjust="spacingAndGlyphs"> ara · </text>
+<text x="604.8" y="535.5" fill="#c6a0f6" font-weight="bold" textLength="8.4" lengthAdjust="spacingAndGlyphs">:</text>
+<text x="613.2" y="535.5" fill="#5b6078" textLength="75.6" lengthAdjust="spacingAndGlyphs"> komut · </text>
+<text x="688.8" y="535.5" fill="#c6a0f6" font-weight="bold" textLength="8.4" lengthAdjust="spacingAndGlyphs">?</text>
+<text x="697.2" y="535.5" fill="#5b6078" textLength="58.8" lengthAdjust="spacingAndGlyphs"> yardım</text>
+</g>
 </svg>

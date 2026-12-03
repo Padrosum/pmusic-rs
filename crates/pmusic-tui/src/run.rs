@@ -277,7 +277,8 @@ fn handle_key(app: &mut App, key: KeyEvent) {
 
     if app.search_active {
         match key.code {
-            KeyCode::Esc | KeyCode::Enter => app.close_search(),
+            KeyCode::Esc => app.close_search(),
+            KeyCode::Enter => app.commit_search(),
             KeyCode::Backspace => app.search_pop(),
             KeyCode::Up => app.move_up(),
             KeyCode::Down => app.move_down(),
@@ -395,6 +396,12 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         if handled {
             return;
         }
+    }
+
+    // Süzülmüş listeden çıkış.
+    if key.code == KeyCode::Esc && app.search_filter_active() {
+        app.close_search();
+        return;
     }
 
     let key_name = key_name(key);

@@ -560,6 +560,8 @@ fn draw_tracks(frame: &mut Frame, app: &mut App, areas: &Areas) {
     };
     let title = if app.search_active {
         format!(" Arama · {}", app.search_input)
+    } else if app.search_filter_active() {
+        format!(" Arama · {} · esc: temizle", app.search_input)
     } else {
         format!(" {}", app.view_title())
     };
@@ -1877,6 +1879,220 @@ mod tests {
         app.focus_tracks();
         app.play_selected();
         assert_snapshot("playing-100x30", &render(&mut app, 100, 30));
+    }
+
+    /// README önizlemesi: gerçek çizimi renkleriyle SVG'ye döker.
+    /// `cargo test -p pmusic-tui readme_preview -- --ignored`
+    #[test]
+    #[ignore = "assets/pmusic-tui-preview.svg dosyasını yeniden yazar"]
+    fn readme_preview() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        // (klasör, sanatçı, albüm, [(başlık, saniye)])
+        type Album<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, u64)]);
+        let library: &[Album] = &[
+            (
+                "Caz",
+                "Deniz Aksu Kuarteti",
+                "Gece Yarısı Seansları",
+                &[
+                    ("Liman Işıkları", 412),
+                    ("Mavi Saat", 365),
+                    ("Kaldırım Taşları", 298),
+                    ("Son Vapur", 521),
+                    ("Sis", 337),
+                    ("Eve Dönüş", 446),
+                ],
+            ),
+            (
+                "Anadolu Rock",
+                "Bozkır Ekspres",
+                "Toz ve Rüzgâr",
+                &[("Yayla Yolu", 254), ("Kervan", 301), ("Demir Kapı", 276)],
+            ),
+            (
+                "Ambient",
+                "Ova",
+                "Uzun Pozlama",
+                &[("Kuzey Penceresi", 603), ("Kar Altı", 488)],
+            ),
+            ("Klasik", "Oda Orkestrası", "Sonbahar", &[("Andante", 344)]),
+        ];
+        for (folder, _, _, tracks) in library {
+            for (index, (title, _)) in tracks.iter().enumerate() {
+                let path = dir
+                    .path()
+                    .join(folder)
+                    .join(format!("{:02} {title}.flac", index + 1));
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, b"").unwrap();
+            }
+        }
+        let mut app = App::new_offline(dir.path()).unwrap();
+        app.glyphs = Glyphs::UNICODE;
+        for (folder, artist, album, tracks) in library {
+            for (index, (title, seconds)) in tracks.iter().enumerate() {
+                let path = dir
+                    .path()
+                    .join(folder)
+                    .join(format!("{:02} {title}.flac", index + 1));
+                app.probe.insert_for_test(
+                    &path,
+                    TrackInfo {
+                        meta: pmusic_core::Meta {
+                            title: (*title).into(),
+                            artist: (*artist).into(),
+                            album: (*album).into(),
+                        },
+                        duration: Some(Duration::from_secs(*seconds)),
+                        sample_rate: Some(44_100),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        // "Caz" klasörü (alfabetik sırada üçüncü), ikinci parça çalıyor.
+        app.move_down();
+        app.move_down();
+        app.focus_tracks();
+        app.move_down();
+        let playing = app.current_tracks()[1].path.clone();
+        write_silent_wav(&playing, 365);
+        // Dosya sessiz; ses düzeyi yalnız görünüm için.
+        app.set_player_for_test(pmusic_audio::Player::new().unwrap());
+        app.set_volume(0.7);
+        app.play_selected();
+        app.seek_to(Duration::from_secs(137));
+        app.now_meta = pmusic_core::Meta {
+            title: "Mavi Saat".into(),
+            artist: "Deniz Aksu Kuarteti".into(),
+            album: "Gece Yarısı Seansları".into(),
+        };
+        app.move_down();
+        app.enqueue_selected();
+        app.move_down();
+        app.enqueue_selected();
+        app.move_up();
+        app.move_up();
+        app.move_up();
+        std::thread::sleep(Duration::from_millis(300));
+        app.tick();
+        app.clear_notification();
+
+        let (width, height) = (140u16, 30u16);
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+        let svg = buffer_svg(terminal.backend().buffer());
+        app.shutdown();
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/pmusic-tui-preview.svg");
+        fs::write(out, svg).unwrap();
+    }
+
+    /// 8 kHz tek kanallı sessiz WAV (önizlemede gerçek ilerleme için).
+    fn write_silent_wav(path: &std::path::Path, seconds: u32) {
+        let rate = 8_000u32;
+        let data = rate * 2 * seconds;
+        let mut bytes = Vec::with_capacity(44 + data as usize);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&rate.to_le_bytes());
+        bytes.extend_from_slice(&(rate * 2).to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data.to_le_bytes());
+        bytes.resize(44 + data as usize, 0);
+        fs::write(path, bytes).unwrap();
+    }
+
+    /// Tampon hücrelerini aynı stilli parçalar hâlinde SVG metnine çevirir.
+    fn buffer_svg(buffer: &ratatui::buffer::Buffer) -> String {
+        use ratatui::style::{Color, Modifier};
+        const CELL_W: f32 = 8.4;
+        const CELL_H: f32 = 18.0;
+        const BG: &str = "#1e1e2e";
+        const FG: &str = "#cdd6f4";
+        fn hex(color: Color, fallback: &str) -> String {
+            match color {
+                Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+                Color::Black => "#181825".into(),
+                Color::Red | Color::LightRed => "#f38ba8".into(),
+                Color::Green | Color::LightGreen => "#a6e3a1".into(),
+                Color::Yellow | Color::LightYellow => "#f9e2af".into(),
+                Color::Blue | Color::LightBlue => "#89b4fa".into(),
+                Color::Magenta | Color::LightMagenta => "#cba6f7".into(),
+                Color::Cyan | Color::LightCyan => "#89dceb".into(),
+                Color::Gray => "#a6adc8".into(),
+                Color::DarkGray => "#6c7086".into(),
+                Color::White => "#f5f5f5".into(),
+                _ => fallback.into(),
+            }
+        }
+        fn escape(text: &str) -> String {
+            text.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+        }
+        let (cols, rows) = (buffer.area.width, buffer.area.height);
+        let (w, h) = (
+            f32::from(cols) * CELL_W + 24.0,
+            f32::from(rows) * CELL_H + 24.0,
+        );
+        let mut out = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.0}\" height=\"{h:.0}\" viewBox=\"0 0 {w:.0} {h:.0}\" role=\"img\" aria-label=\"pmusic terminal arayüzü\">\n\
+             <rect width=\"100%\" height=\"100%\" rx=\"10\" fill=\"{BG}\"/>\n\
+             <g transform=\"translate(12 12)\" font-family=\"'JetBrains Mono','DejaVu Sans Mono',Menlo,monospace\" font-size=\"14\" xml:space=\"preserve\">\n"
+        );
+        let mut texts = String::new();
+        for y in 0..rows {
+            let mut x = 0;
+            while x < cols {
+                let cell = &buffer[(x, y)];
+                let (fg, bg, bold) = (
+                    hex(cell.fg, FG),
+                    hex(cell.bg, BG),
+                    cell.modifier.contains(Modifier::BOLD),
+                );
+                let start = x;
+                let mut run = String::new();
+                while x < cols {
+                    let next = &buffer[(x, y)];
+                    if hex(next.fg, FG) != fg
+                        || hex(next.bg, BG) != bg
+                        || next.modifier.contains(Modifier::BOLD) != bold
+                    {
+                        break;
+                    }
+                    run.push_str(next.symbol());
+                    x += 1;
+                }
+                let px = f32::from(start) * CELL_W;
+                let py = f32::from(y) * CELL_H;
+                if bg != BG {
+                    out.push_str(&format!(
+                        "<rect x=\"{px:.1}\" y=\"{py:.1}\" width=\"{:.1}\" height=\"{CELL_H}\" fill=\"{bg}\"/>\n",
+                        f32::from(x - start) * CELL_W
+                    ));
+                }
+                if !run.trim().is_empty() {
+                    texts.push_str(&format!(
+                        "<text x=\"{px:.1}\" y=\"{:.1}\" fill=\"{fg}\"{} textLength=\"{:.1}\" lengthAdjust=\"spacingAndGlyphs\">{}</text>\n",
+                        py + CELL_H * 0.75,
+                        if bold { " font-weight=\"bold\"" } else { "" },
+                        f32::from(x - start) * CELL_W,
+                        escape(&run)
+                    ));
+                }
+            }
+        }
+        out.push_str(&texts);
+        out.push_str("</g>\n</svg>\n");
+        out
     }
 
     #[test]

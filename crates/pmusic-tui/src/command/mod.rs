@@ -232,4 +232,16 @@ mod tests {
         let suggestions = complete(":queue sh");
         assert_eq!(suggestions, vec!["show".to_string()]);
     }
+
+    #[test]
+    fn names_and_aliases_are_unique() {
+        let mut seen = std::collections::HashMap::new();
+        for command in builtins::commands() {
+            for name in std::iter::once(&command.name).chain(command.aliases) {
+                if let Some(other) = seen.insert(name.to_ascii_lowercase(), command.name) {
+                    panic!(":{name} hem {other} hem {} için tanımlı", command.name);
+                }
+            }
+        }
+    }
 }

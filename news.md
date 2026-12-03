@@ -1,5 +1,15 @@
 # Değişiklik günlüğü
 
+## 2026-12-03 — Belgeler ve iki düzeltme
+
+- **README baştan yazıldı:** kurulum, tüm tuşlar ve komutlar, `ui.json`
+  ayarları, Lua API'si, dosya konumları, sorun giderme ve güncel ölçümler.
+  Ekran görüntüsü artık gerçek arayüzden üretiliyor.
+- **Arama:** `Enter` artık sonuçları silmiyor; süzülmüş liste kalır ve odak
+  parçalara geçer (Go'daki gibi). `Esc` filtreyi temizler.
+- **Komutlar:** `:v` hem `:volume` hem `:view` için tanımlıydı; artık yalnız
+  `:volume`. Aynı kısaltmanın iki komuta verilmesi testle engelleniyor.
+
 ## 2026-12-03 — Tek komutla kurulum
 
 - `curl -fsSL https://raw.githubusercontent.com/Padrosum/pmusic-rs/main/install.sh | sh`

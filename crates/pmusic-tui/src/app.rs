@@ -1247,6 +1247,18 @@ impl App {
             .map(|notification| notification.text.as_str())
     }
 
+    /// Önizleme için gerçek oynatıcı takar.
+    #[cfg(test)]
+    pub fn set_player_for_test(&mut self, player: Player) {
+        self.player = Some(player);
+    }
+
+    /// Test ve önizleme için bildirimi kaldırır.
+    #[cfg(test)]
+    pub fn clear_notification(&mut self) {
+        self.notification = None;
+    }
+
     pub fn notify(&mut self, text: impl Into<String>) {
         self.notification = Some(Notification {
             text: text.into(),
@@ -1262,6 +1274,22 @@ impl App {
         self.search_results.clear();
         self.search_query.clear();
         self.track_idx = 0;
+    }
+
+    /// `Enter`: yazmayı bitirir; süzülmüş liste kalır ve odak parçalara
+    /// geçer (Go sürümündeki gibi). Boş aramada kutuyu kapatır.
+    pub fn commit_search(&mut self) {
+        if self.search_input.is_empty() {
+            self.close_search();
+            return;
+        }
+        self.search_active = false;
+        self.focus_tracks();
+    }
+
+    /// Kutu kapalı ama liste hâlâ aramayla süzülü.
+    pub fn search_filter_active(&self) -> bool {
+        !self.search_active && !self.search_input.is_empty()
     }
 
     pub fn close_search(&mut self) {
@@ -3060,6 +3088,27 @@ mod tests {
         app.on_track_finished();
         assert!(app.gapless_pending.is_none(), "geçiş tüketildi");
         assert_eq!(app.now_playing.as_ref().unwrap().path, next);
+    }
+
+    #[test]
+    fn search_enter_keeps_results_and_plays_from_them() {
+        let (_dir, mut app) = app();
+        app.open_search();
+        for ch in "black".chars() {
+            app.search_push(ch);
+        }
+        app.commit_search();
+        assert!(app.search_filter_active());
+        assert_eq!(app.current_tracks().len(), 1, "süzülmüş liste kalır");
+        app.activate();
+        assert_eq!(app.now_playing.as_ref().unwrap().name, "01 Fade to Black");
+        app.close_search();
+        assert!(!app.search_filter_active());
+        assert!(app.current_tracks().len() > 1);
+
+        app.open_search();
+        app.commit_search();
+        assert!(!app.search_active, "boş arama kutuyu kapatır");
     }
 
     #[test]
