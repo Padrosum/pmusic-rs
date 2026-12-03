@@ -59,6 +59,8 @@ pub enum SearchError {
     UnsafeFolder,
     #[error("IO: {0}")]
     Io(#[from] std::io::Error),
+    #[error("online features were not compiled into this build")]
+    Disabled,
 }
 
 /// URL'yi doğrular; yalnız http/https ve host kabul edilir.
@@ -368,6 +370,9 @@ fn run_process(
     timeout: Option<u64>,
     cancel: Option<&AtomicBool>,
 ) -> Result<(Vec<u8>, Vec<u8>), SearchError> {
+    if cfg!(not(feature = "ytdlp")) {
+        return Err(SearchError::Disabled);
+    }
     let resolved = which(binary).ok_or(SearchError::YtDlpMissing)?;
     let mut command = Command::new(resolved);
     command
@@ -617,6 +622,7 @@ bad
     }
 
     #[cfg(unix)]
+    #[cfg(feature = "ytdlp")]
     #[test]
     fn search_invokes_fake_yt_dlp_and_parses_results() {
         use std::os::unix::fs::PermissionsExt;
@@ -633,6 +639,7 @@ bad
     }
 
     #[cfg(unix)]
+    #[cfg(feature = "ytdlp")]
     #[test]
     fn cancellation_kills_yt_dlp_process_group_promptly() {
         use std::os::unix::fs::PermissionsExt;
@@ -655,5 +662,12 @@ bad
             Err(SearchError::Cancelled)
         ));
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[cfg(not(feature = "ytdlp"))]
+    #[test]
+    fn disabled_build_never_spawns_yt_dlp() {
+        let result = YouTube::default().search("x", 1);
+        assert!(matches!(result, Err(SearchError::Disabled)));
     }
 }

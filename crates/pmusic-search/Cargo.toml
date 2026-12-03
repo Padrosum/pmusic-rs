@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["ytdlp"]
+# yt-dlp ile çevrim içi arama/indirme. Kapalıyken bu işlevler
+# `SearchError::Disabled` döner.
+ytdlp = []
+
 [dependencies]
 libc = "0.2"
 pmusic-core = { path = "../pmusic-core" }

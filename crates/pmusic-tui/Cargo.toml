@@ -4,20 +4,33 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["lua", "online", "cover", "watch", "games"]
+# Lua eklentileri, temaları ve tuş fonksiyonları.
+lua = ["pmusic-lua/lua"]
+# Ağ ve çevrim içi işler: yt-dlp arama/indirme, mağaza eşitlemesi, iTunes kapak.
+online = ["pmusic-search/ytdlp", "pmusic-catalog/net", "pmusic-cover?/net"]
+# Kapak: albüm panelinde ve `c` görünümünde chafa ile kapak çizimi.
+cover = ["dep:pmusic-cover"]
+# Müzik dizinini izleyip değişince yeniden tarama.
+watch = ["dep:notify"]
+# Blackjack mini oyunu.
+games = []
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
 crossterm.workspace = true
 dirs.workspace = true
 libc = "0.2"
-notify.workspace = true
+notify = { workspace = true, optional = true }
 pmusic-audio = { path = "../pmusic-audio" }
-pmusic-catalog = { path = "../pmusic-catalog" }
-pmusic-cover = { path = "../pmusic-cover" }
+pmusic-catalog = { path = "../pmusic-catalog", default-features = false }
+pmusic-cover = { path = "../pmusic-cover", default-features = false, optional = true }
 pmusic-core = { path = "../pmusic-core" }
 pmusic-listen = { path = "../pmusic-listen" }
-pmusic-lua = { path = "../pmusic-lua" }
-pmusic-search = { path = "../pmusic-search" }
+pmusic-lua = { path = "../pmusic-lua", default-features = false }
+pmusic-search = { path = "../pmusic-search", default-features = false }
 ratatui.workspace = true
 serde.workspace = true
 serde_json.workspace = true

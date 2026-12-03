@@ -53,6 +53,8 @@ pub enum StoreError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("bu derleme ağ desteği olmadan yapıldı (online özelliği kapalı)")]
+    Disabled,
 }
 
 pub fn default_manifest() -> Manifest {
@@ -126,27 +128,14 @@ pub fn sync_manifest(
     }
     let config_dir = config_dir.as_ref();
     let mut report = SyncReport::default();
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(15)))
-        .build()
-        .new_agent();
+    let fetch = fetcher()?;
     for file in &manifest.files {
         let relative = destination_for(file)?;
         let target = config_dir.join(&relative);
-        let response = agent
-            .get(&file.url)
-            .call()
-            .map_err(|err| StoreError::Http {
-                name: file.name.clone(),
-                reason: err.to_string(),
-            })?;
-        let bytes = response
-            .into_body()
-            .read_to_vec()
-            .map_err(|err| StoreError::Http {
-                name: file.name.clone(),
-                reason: err.to_string(),
-            })?;
+        let bytes = fetch(&file.url).map_err(|reason| StoreError::Http {
+            name: file.name.clone(),
+            reason,
+        })?;
         if bytes.len() > MAX_FILE_SIZE {
             return Err(StoreError::TooLarge {
                 name: file.name.clone(),
@@ -166,6 +155,30 @@ pub fn sync_manifest(
         }
     }
     Ok(report)
+}
+
+type Fetch = Box<dyn Fn(&str) -> Result<Vec<u8>, String>>;
+
+#[cfg(feature = "net")]
+fn fetcher() -> Result<Fetch, StoreError> {
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(15)))
+        .build()
+        .new_agent();
+    Ok(Box::new(move |url: &str| {
+        agent
+            .get(url)
+            .call()
+            .map_err(|err| err.to_string())?
+            .into_body()
+            .read_to_vec()
+            .map_err(|err| err.to_string())
+    }))
+}
+
+#[cfg(not(feature = "net"))]
+fn fetcher() -> Result<Fetch, StoreError> {
+    Err(StoreError::Disabled)
 }
 
 /// Örnek katalog yalnızca kök yapılandırmadaki `library.gl` yoksa seed edilir.

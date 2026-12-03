@@ -1,5 +1,20 @@
 # Değişiklik günlüğü
 
+## 2026-12-03 — Özellik bayrakları ve daha küçük binary (Faz 1.4)
+
+- **Özellik bayrakları:** `lua`, `online` (yt-dlp arama/indirme, mağaza,
+  iTunes kapak), `cover`, `watch`, `games`. Varsayılan paket hepsini içerir.
+  `cargo build --release -p pmusic-cli --no-default-features` yalnız yerel
+  oynatıcıyı derler; kapalı özelliklerin tuşları "bu derlemede yok" der.
+- **Release profili:** fat LTO, tek codegen birimi ve `panic = "abort"`;
+  soğuk yoldaki büyük bağımlılıklar boyut için derlenir. Varsayılan binary
+  8,05 → 5,72 MB, özelliksiz binary 3,38 MB.
+- **Düzeltme — panikte terminal:** Bir panik terminali ham kipte ve
+  alternatif ekranda bırakıyordu. Artık panik kancası terminali önce eski
+  haline getirir, sonra iletiyi yazar.
+- `tools/size_report.py`: crate bazında boyut raporu.
+- CI: her özellik tek başına ve hiçbiri olmadan derlenip test edilir.
+
 ## 2026-12-03 — Ses yolu (Faz 1.3)
 
 - **Örnekleme hızı eşleme:** Ses cihazı çalınan parçanın örnekleme hızıyla

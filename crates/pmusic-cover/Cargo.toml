@@ -4,12 +4,17 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["net"]
+# iTunes kapak araması (ağ). Kapalıyken yalnız yerel kapaklar kullanılır.
+net = ["dep:ureq"]
+
 [dependencies]
 dirs.workspace = true
 lofty.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-ureq.workspace = true
+ureq = { workspace = true, optional = true }
 sha1 = "0.10"
 thiserror.workspace = true
 

@@ -8,6 +8,7 @@
 pub mod app;
 pub mod artwork;
 pub mod bench;
+#[cfg(feature = "games")]
 pub mod blackjack;
 pub mod command;
 pub mod inhibit;
@@ -18,6 +19,7 @@ pub mod run;
 pub mod theme;
 pub mod ui;
 pub mod wake;
+pub mod watch;
 
 pub use app::{App, Panel};
 pub use run::run;

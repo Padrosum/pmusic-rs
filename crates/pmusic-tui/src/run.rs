@@ -28,6 +28,7 @@ use crate::wake::LoopEvent;
 pub fn run(root_dir: impl AsRef<Path>) -> anyhow::Result<()> {
     let mut app = App::new(root_dir)?;
 
+    install_panic_hook();
     enable_raw_mode().context("ham kip açılamadı")?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen, event::EnableMouseCapture)
@@ -48,6 +49,25 @@ pub fn run(root_dir: impl AsRef<Path>) -> anyhow::Result<()> {
     let _ = terminal.show_cursor();
 
     result
+}
+
+/// Panikte terminali eski haline döndürür, sonra iletiyi yazar.
+///
+/// Release derlemesi `panic = "abort"` kullanır; bu durumda `run` içindeki
+/// geri yükleme kodu hiç çalışmaz. Kanca olmadan kullanıcı ham kipte, alternatif
+/// ekranda ve fare yakalaması açık bir terminalle kalırdı.
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = disable_raw_mode();
+        let _ = execute!(
+            io::stdout(),
+            LeaveAlternateScreen,
+            event::DisableMouseCapture,
+            crossterm::cursor::Show
+        );
+        previous(info);
+    }));
 }
 
 /// Arka plan işlerinden gelen yeniden çizimlerin en sık aralığı. Tuş ve fare
@@ -207,6 +227,7 @@ fn handle_key(app: &mut App, key: KeyEvent) {
         return;
     }
 
+    #[cfg(feature = "games")]
     if app.show_blackjack {
         let Some(game) = app.blackjack.as_mut() else {
             app.show_blackjack = false;

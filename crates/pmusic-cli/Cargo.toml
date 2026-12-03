@@ -8,10 +8,20 @@ license.workspace = true
 name = "pmusic"
 path = "src/main.rs"
 
+[features]
+# Varsayılan paket her şeyi içerir. `--no-default-features` yalnız yerel
+# oynatıcıyı derler (Lua, ağ, kapak, izleyici ve oyun yok).
+default = ["lua", "online", "cover", "watch", "games"]
+lua = ["pmusic-tui/lua"]
+online = ["pmusic-tui/online", "pmusic-catalog/net"]
+cover = ["pmusic-tui/cover"]
+watch = ["pmusic-tui/watch"]
+games = ["pmusic-tui/games"]
+
 [dependencies]
 pmusic-audio = { path = "../pmusic-audio" }
-pmusic-catalog = { path = "../pmusic-catalog" }
+pmusic-catalog = { path = "../pmusic-catalog", default-features = false }
 pmusic-core = { path = "../pmusic-core" }
-pmusic-tui = { path = "../pmusic-tui" }
+pmusic-tui = { path = "../pmusic-tui", default-features = false }
 anyhow.workspace = true
 serde_json.workspace = true

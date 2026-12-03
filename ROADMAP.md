@@ -26,9 +26,14 @@ düşük donanımda takip edilir. Sayıların hepsi release build içindir.
 | Boşta CPU (oynatma yok) | %0,95 → **%0** (2026-12-02) ✅ | ~0: yalnız olay gelince uyanmalı |
 | Çalarken CPU (MP3 320k, tek çekirdek) | sessiz WAV: %2,6 → %0,73; MP3 ölçülmedi | ≤ %3 (modern), ≤ %10 (referans düşük donanım) |
 | Saniyedeki uyanma (oynatma sırasında) | ana döngü ~4, ses geri çağrısı 10 ✅; PipeWire data-loop ~94 (sunucu) | ≤ 2 ana döngü; ses tamponu Faz 1.3 |
-| Stripped binary, varsayılan özellikler | 7,54 MB | ≤ 6 MB |
-| Stripped binary, `--no-default-features` | yok | ≤ 3 MB |
+| Stripped binary, varsayılan özellikler | 7,54 → 5,72 MB ✅ (2026-12-03) | ≤ 6 MB |
+| Stripped binary, `--no-default-features` | 3,38 MB ❌ (2026-12-03) | ≤ 3 MB |
 | 50k parçalık soğuk tarama | ölçülmedi | ≤ 2 sn (SSD), ilerleme görünür |
+
+*Özelliksiz binary notu (2026-12-03):* kalan 3,38 MB'ın en büyük parçaları
+künye okuyucu lofty (~500 KiB), standart kütüphane ve Symphonia çözücüleri.
+3 MB için yerel oynatıcının bir parçasını (künye ya da katalog) çıkarmak
+gerekir; bu, sade bir yerel oynatıcının işini bozacağı için yapılmadı.
 
 **Referans düşük donanım:** 2 GB RAM, 2 çekirdekli eski x86_64 (ör. Atom veya
 Celeron) ve Raspberry Pi 4 (aarch64). Önce ölçüm yapılır, sonra hedefler
@@ -120,13 +125,22 @@ boştayken bile saniyede bir uyanıyor (`run.rs` → `event_loop`, `app.rs` →
       (20–1000, varsayılan 100; önceki rodio varsayılanı 50).*
 
 ### 1.4 Binary ve bağımlılıklar
-- [ ] **Cargo özellik bayrakları (features):** `lua`, `online` (arama, store,
+- [x] **Cargo özellik bayrakları (features):** `lua`, `online` (arama, store,
       iTunes kapak), `cover`, `watch`, `games`. Varsayılan paket hepsini
       içerir; `--no-default-features` yalnız yerel oynatıcıyı derler.
-- [ ] Release profili: `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`
-      denenir; kazanç ölçülerek karar verilir.
-- [ ] `chrono` gibi ağır bağımlılıkların gerçekten gerekip gerekmediği
+      *(2026-12-03) Kapalı özellik arayüzde kalır ama "bu derlemede yok"
+      bildirimi verir. CI her bayrağı tek başına ve hiçbiri olmadan dener.*
+- [x] Release profili: `lto = "fat"`, `codegen-units = 1`, `panic = "abort"`
+      denenir; kazanç ölçülerek karar verilir. *(2026-12-03) Üçü de alındı:
+      8,05 → 5,82 MB. `panic = "abort"` için terminali geri yükleyen panik
+      kancası eklendi (önceden panikte terminal de bozuk kalıyordu).*
+- [x] `chrono` gibi ağır bağımlılıkların gerçekten gerekip gerekmediği
       gözden geçirilir; `cargo bloat` raporu README'ye eklenir.
+      *(2026-12-03) `tools/size_report.py` (nm tabanlı). chrono ~66 KiB ve
+      dinleme istatistiklerinin yerel saat dilimli tarih biçimi için gerekli;
+      kaldı. Soğuk yoldaki büyük crate'ler `opt-level = "s"` ile derleniyor.
+      lofty'nin zlib özelliği kapatılamadı (lofty 0.25.5 o hâliyle
+      derlenmiyor).*
 
 ## Faz 2 — Arayüzün baştan tasarımı
 

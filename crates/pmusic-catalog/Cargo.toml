@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["net"]
+# Mağaza eşitlemesi (ağ). Kapalıyken `sync` `StoreError::Disabled` döner.
+net = ["dep:ureq"]
+
 [dependencies]
 dirs.workspace = true
 libc = "0.2"
@@ -12,7 +17,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 thiserror.workspace = true
-ureq.workspace = true
+ureq = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

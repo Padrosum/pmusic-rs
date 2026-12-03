@@ -4,9 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["lua"]
+# Lua 5.1 eklentileri, temalar ve tuş fonksiyonları (mlua, gömülü Lua).
+lua = ["dep:mlua"]
+
 [dependencies]
 dirs.workspace = true
-mlua.workspace = true
+mlua = { workspace = true, optional = true }
 pmusic-core = { path = "../pmusic-core" }
 serde.workspace = true
 serde_json.workspace = true

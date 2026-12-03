@@ -40,5 +40,24 @@ tempfile = "3"
 unicode-width = "0.2"
 
 [profile.release]
-lto = "thin"
+# Ölçüm (2026-12-03, x86_64): thin LTO 8,05 MB; fat LTO + tek codegen birimi
+# 6,43 MB; + panic=abort 5,82 MB. Panikte terminal kancayla geri yüklenir
+# (pmusic-tui/src/run.rs → install_panic_hook).
+lto = "fat"
+codegen-units = 1
+panic = "abort"
 strip = true
+
+# Sıcak yolda olmayan, boyutu büyük bağımlılıklar boyut için derlenir
+# (2026-12-03: özelliksiz derlemede -104 KB; künye okuma hızında ölçülebilir
+# fark yok, bkz. tools/size_report.py).
+[profile.release.package.encoding_rs]
+opt-level = "s"
+[profile.release.package.url]
+opt-level = "s"
+[profile.release.package.chrono]
+opt-level = "s"
+[profile.release.package.symphonia-metadata]
+opt-level = "s"
+[profile.release.package.lofty]
+opt-level = "s"

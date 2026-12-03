@@ -7,11 +7,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
-use notify::{Event as FsEvent, RecursiveMode, Watcher};
 use pmusic_audio::{Player, State};
 use pmusic_catalog::{Options as CatalogOptions, Overlay as CatalogOverlay};
 use pmusic_core::config;
@@ -39,14 +38,6 @@ const TRACK_END_POLL: Duration = Duration::from_millis(40);
 /// Kütüphane değişikliği bu kadar sessiz kalınca yeniden taranır; indirme ya
 /// da kopyalama gibi art arda gelen olaylar tek taramada birleşir.
 const RESCAN_DEBOUNCE: Duration = Duration::from_millis(300);
-
-/// Kütüphaneyi gerçekten değiştiren dosya sistemi olayı mı?
-///
-/// Dosya açma/okuma (`Access`) olayları sayılmaz: künye okumak ve çalmak da
-/// dosya açar; bunları değişiklik saymak sonsuz yeniden tarama döngüsü kurar.
-fn is_library_change(event: &FsEvent) -> bool {
-    !matches!(event.kind, notify::EventKind::Access(_))
-}
 
 /// Görünür parça listesi. `App` alanlarını ayrı ayrı ödünç alır; böylece liste
 /// okunurken künye indeksi değiştirilebilir.
@@ -253,6 +244,7 @@ pub struct App {
     pub cover_lines: Vec<String>,
     pub cover_source: Option<String>,
     pub show_blackjack: bool,
+    #[cfg(feature = "games")]
     pub blackjack: Option<crate::blackjack::Game>,
     pub show_store: bool,
     pub store_category: usize,
@@ -290,8 +282,7 @@ pub struct App {
     pub help_scroll: usize,
 
     notification: Option<Notification>,
-    watcher: Option<notify::RecommendedWatcher>,
-    watch_rx: Option<Receiver<Result<FsEvent, notify::Error>>>,
+    watcher: Option<crate::watch::LibraryWatcher>,
     /// Bekleyen yeniden taramanın zamanı (debounce).
     rescan_at: Option<Instant>,
     inhibitor: crate::inhibit::Inhibitor,
@@ -416,6 +407,7 @@ impl App {
             cover_lines: Vec::new(),
             cover_source: None,
             show_blackjack: false,
+            #[cfg(feature = "games")]
             blackjack: None,
             show_store: false,
             store_category: 0,
@@ -445,7 +437,6 @@ impl App {
             help_scroll: 0,
             notification: None,
             watcher: None,
-            watch_rx: None,
             rescan_at: None,
             inhibitor: crate::inhibit::Inhibitor::new(),
             queue_path: None,
@@ -858,17 +849,11 @@ impl App {
                 _ => {}
             }
         }
-        let mut changed = false;
-        let mut watch_errors = Vec::new();
-        if let Some(receiver) = self.watch_rx.as_ref() {
-            loop {
-                match receiver.try_recv() {
-                    Ok(Ok(event)) => changed |= is_library_change(&event),
-                    Ok(Err(err)) => watch_errors.push(err.to_string()),
-                    Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
-                }
-            }
-        }
+        let (changed, watch_errors) = self
+            .watcher
+            .as_ref()
+            .map(crate::watch::LibraryWatcher::drain)
+            .unwrap_or_default();
         for error in watch_errors {
             self.notify(format!("library watcher: {error}"));
         }
@@ -1215,6 +1200,12 @@ impl App {
         self.online_busy = false;
     }
 
+    #[cfg(not(feature = "cover"))]
+    pub fn open_cover(&mut self) {
+        self.notify("kapak görünümü bu derlemede yok (cover özelliği kapalı)");
+    }
+
+    #[cfg(feature = "cover")]
     pub fn open_cover(&mut self) {
         let Some(track) = self.now_playing.clone() else {
             self.notify("no track is playing");
@@ -1234,11 +1225,17 @@ impl App {
         }
     }
 
+    #[cfg(feature = "games")]
     pub fn open_blackjack(&mut self) {
         if self.blackjack.is_none() {
             self.blackjack = Some(crate::blackjack::Game::new());
         }
         self.show_blackjack = true;
+    }
+
+    #[cfg(not(feature = "games"))]
+    pub fn open_blackjack(&mut self) {
+        self.notify("blackjack bu derlemede yok (games özelliği kapalı)");
     }
 
     pub fn open_store(&mut self) {
@@ -1523,23 +1520,8 @@ impl App {
     }
 
     fn start_watcher(&mut self) {
-        let (sender, receiver) = mpsc::channel();
-        let waker = self.waker.clone();
-        let watcher = notify::recommended_watcher(move |event: Result<FsEvent, notify::Error>| {
-            if event.as_ref().is_ok_and(|event| !is_library_change(event)) {
-                return;
-            }
-            let _ = sender.send(event);
-            waker.wake();
-        });
-        match watcher {
-            Ok(mut watcher) => match watcher.watch(&self.root_dir, RecursiveMode::Recursive) {
-                Ok(()) => {
-                    self.watcher = Some(watcher);
-                    self.watch_rx = Some(receiver);
-                }
-                Err(err) => self.notify(format!("library watcher: {err}")),
-            },
+        match crate::watch::LibraryWatcher::start(&self.root_dir, self.waker.clone()) {
+            Ok(watcher) => self.watcher = watcher,
             Err(err) => self.notify(format!("library watcher: {err}")),
         }
     }
@@ -1933,7 +1915,6 @@ impl App {
     pub fn shutdown(&mut self) {
         self.inhibitor.uninhibit();
         self.watcher = None;
-        self.watch_rx = None;
         if let Some(stats) = self.listening.as_mut() {
             stats.finish(false, Local::now());
             let _ = stats.save();
@@ -2535,17 +2516,6 @@ mod tests {
         assert!(!saved.album_panel);
         app.set_theme("lua").unwrap();
         assert_eq!(UiPrefs::load(Some(&path)).unwrap().theme, "");
-    }
-
-    #[test]
-    fn file_reads_are_not_library_changes() {
-        use notify::event::{AccessKind, AccessMode, CreateKind, EventKind};
-        let read = FsEvent::new(EventKind::Access(AccessKind::Close(AccessMode::Read)));
-        let open = FsEvent::new(EventKind::Access(AccessKind::Open(AccessMode::Any)));
-        let created = FsEvent::new(EventKind::Create(CreateKind::File));
-        assert!(!is_library_change(&read));
-        assert!(!is_library_change(&open));
-        assert!(is_library_change(&created));
     }
 
     #[test]

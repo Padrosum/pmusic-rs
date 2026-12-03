@@ -151,15 +151,9 @@ fn online(artist: &str, album: &str, cache_dir: &Path) -> Result<Art, CoverError
         .split_whitespace()
         .collect::<Vec<_>>()
         .join("+");
-    let response = ureq::get(&format!(
+    let body = http_get(&format!(
         "https://itunes.apple.com/search?term={term}&media=music&entity=album&limit=1"
-    ))
-    .call()
-    .map_err(|err| CoverError::Http(err.to_string()))?;
-    let body = response
-        .into_body()
-        .read_to_vec()
-        .map_err(|err| CoverError::Http(err.to_string()))?;
+    ))?;
     if body.len() > 1 << 20 {
         return Err(CoverError::Http("search response too large".into()));
     }
@@ -171,13 +165,7 @@ fn online(artist: &str, album: &str, cache_dir: &Path) -> Result<Art, CoverError
         .map(|item| item.artwork_url.replacen("100x100", "600x600", 1))
         .filter(|url| !url.is_empty())
         .ok_or(CoverError::NotFound)?;
-    let response = ureq::get(&url)
-        .call()
-        .map_err(|err| CoverError::Http(err.to_string()))?;
-    let data = response
-        .into_body()
-        .read_to_vec()
-        .map_err(|err| CoverError::Http(err.to_string()))?;
+    let data = http_get(&url)?;
     if data.len() > 5 << 20 {
         return Err(CoverError::Http("cover exceeds 5 MiB".into()));
     }
@@ -189,6 +177,23 @@ fn online(artist: &str, album: &str, cache_dir: &Path) -> Result<Art, CoverError
         data,
         source: Source::Online,
     })
+}
+
+#[cfg(feature = "net")]
+fn http_get(url: &str) -> Result<Vec<u8>, CoverError> {
+    ureq::get(url)
+        .call()
+        .map_err(|err| CoverError::Http(err.to_string()))?
+        .into_body()
+        .read_to_vec()
+        .map_err(|err| CoverError::Http(err.to_string()))
+}
+
+#[cfg(not(feature = "net"))]
+fn http_get(_url: &str) -> Result<Vec<u8>, CoverError> {
+    Err(CoverError::Http(
+        "online features were not compiled into this build".into(),
+    ))
 }
 
 /// chafa `symbols` çıktısını escape kodlarını ayıklayıp ratatui metnine verir.

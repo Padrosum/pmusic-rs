@@ -182,6 +182,7 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if app.show_cover {
         draw_cover(frame, app);
     }
+    #[cfg(feature = "games")]
     if app.show_blackjack {
         draw_blackjack(frame, app);
     }
@@ -1663,6 +1664,7 @@ fn draw_cover(frame: &mut Frame, app: &App) {
     );
 }
 
+#[cfg(feature = "games")]
 fn draw_blackjack(frame: &mut Frame, app: &App) {
     let styles = app.styles.clone();
     let area = centered(frame.area(), 70, 80);

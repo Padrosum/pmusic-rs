@@ -83,9 +83,7 @@ impl Artwork {
             .name("pmusic-art".into())
             .spawn(move || {
                 crate::probe::lower_thread_priority();
-                let result = pmusic_cover::resolve_local(&key.path)
-                    .and_then(|art| pmusic_cover::render(&art, key.width, key.height))
-                    .map_err(|err| err.to_string());
+                let result = render_local(&key);
                 let _ = tx.send((key, result));
                 waker.wake();
             });
@@ -144,6 +142,19 @@ impl Artwork {
     pub fn clear(&mut self) {
         self.cache.clear();
     }
+}
+
+#[cfg(feature = "cover")]
+fn render_local(key: &Key) -> ResultLines {
+    pmusic_cover::resolve_local(&key.path)
+        .and_then(|art| pmusic_cover::render(&art, key.width, key.height))
+        .map_err(|err| err.to_string())
+}
+
+/// Kapak desteği derlenmemiş: panel baş harf yer tutucusunu gösterir.
+#[cfg(not(feature = "cover"))]
+fn render_local(_key: &Key) -> ResultLines {
+    Err("cover özelliği kapalı".into())
 }
 
 #[cfg(test)]

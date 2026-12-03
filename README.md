@@ -49,6 +49,29 @@ install -Dm755 target/release/pmusic ~/.local/bin/pmusic
 `~/.local/bin` PATH içinde olmalı. Kurulum mevcut Go ikilisini silmez; bu
 komutla Rust sürümü kullanıcının `pmusic` komutu olur.
 
+#### Hafif derleme (özellik bayrakları)
+
+Varsayılan paket her şeyi içerir. Sunucu, eski dizüstü ya da Raspberry Pi
+için yalnız yerel oynatıcı derlenebilir:
+
+```bash
+cargo build --release --locked -p pmusic-cli --no-default-features
+# ya da istediklerini seç:
+cargo build --release --locked -p pmusic-cli --no-default-features --features lua,watch
+```
+
+| Özellik | İçerik |
+|---|---|
+| `lua` | Lua eklentileri, temaları ve tuş fonksiyonları |
+| `online` | yt-dlp arama/indirme, mağaza eşitlemesi, iTunes kapak araması |
+| `cover` | Albüm panelinde ve `c` görünümünde kapak çizimi (chafa) |
+| `watch` | Müzik dizinini izleyip değişince yeniden tarama |
+| `games` | Blackjack |
+
+Kapalı bir özelliğin tuşu ya da komutu "bu derlemede yok" bildirimi verir.
+Boyut (x86_64, stripped): varsayılan 5,72 MB, özelliksiz 3,38 MB. Crate
+bazında döküm için `tools/size_report.py [--no-default-features]`.
+
 ### Arch Linux PKGBUILD
 
 Repository clone edildikten sonra:
@@ -258,6 +281,7 @@ cargo fmt --all -- --check
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --release --locked -p pmusic-cli
+cargo clippy -p pmusic-cli --no-default-features --all-targets -- -D warnings
 cargo test -p pmusic-audio -- --ignored  # gerçek ses cihazı gerekir
 ```
 
